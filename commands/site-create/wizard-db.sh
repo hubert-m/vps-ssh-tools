@@ -536,21 +536,33 @@ cmd_site_new() {
     hm_confirm_plan "site new — ${domain}" "Sekrety tylko w shared/.env." "${plan[@]}" || return 1
   fi
 
+  # Alokacja skrótu usera + CREATE DATABASE — globalny lock (równoległe site new)
+  if declare -F hm_tx_alloc_lock >/dev/null 2>&1; then
+    hm_tx_alloc_lock || { hm_tx_rollback "${domain}" 2>/dev/null || true; return 1; }
+  fi
   if declare -F hm_site_base_apply >/dev/null 2>&1 && [[ -n "${HM_SITE_BASE_DOMAIN:-}" ]]; then
     local txrc=0 home_undo=""
     home_undo="$(hm_site_home "${domain}")"
     if [[ -n "${HM_TX_JOURNAL:-}" ]]; then
       hm_tx_step layout "rm -rf ${home_undo}" || txrc=$?
       if [[ "${txrc}" -eq 2 ]]; then
-        hm_site_base_apply "${site_shell}" "${preset_app}" "${releases}" || { hm_tx_rollback "${domain}" || true; return 1; }
+        hm_site_base_apply "${site_shell}" "${preset_app}" "${releases}" || {
+          hm_tx_alloc_unlock 2>/dev/null || true
+          hm_tx_rollback "${domain}" || true
+          return 1
+        }
         hm_tx_done layout
       elif [[ "${txrc}" -ne 0 ]]; then
+        hm_tx_alloc_unlock 2>/dev/null || true
         return 1
       else
         hm_info "pomijam — już jest (layout)"
       fi
     else
-      hm_site_base_apply "${site_shell}" "${preset_app}" "${releases}" || return 1
+      hm_site_base_apply "${site_shell}" "${preset_app}" "${releases}" || {
+        hm_tx_alloc_unlock 2>/dev/null || true
+        return 1
+      }
     fi
   fi
   _hm_site_tx_run() {
@@ -576,6 +588,7 @@ cmd_site_new() {
     return 1
   }
   if ! _hm_site_tx_run db hm_site_db_provision "${domain}" "${db}" "${runtime}" "${framework}" "${pg_ver}" "${yes}" "${db_name}" "${redis_roles[@]+"${redis_roles[@]}"}"; then
+    hm_tx_alloc_unlock 2>/dev/null || true
     if declare -F hm_site_db_rollback_session >/dev/null 2>&1; then
       hm_site_db_rollback_session "${domain}" || true
     fi
@@ -583,6 +596,7 @@ cmd_site_new() {
     hm_err "site new nieudany — cofnięto bazy utworzone w tej próbie."
     return 1
   fi
+  hm_tx_alloc_unlock 2>/dev/null || true
   # --runtime node bez --node też instaluje (domyślnie Active LTS).
   if [[ "${runtime}" == "node" || -n "${node_spec}${node_default}${pkg}${process}${start}" || ( -n "${preset}" && "${runtime}" == "node" ) ]]; then
     if ! declare -F hm_site_node_provision >/dev/null 2>&1; then

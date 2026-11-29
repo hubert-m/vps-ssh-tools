@@ -92,6 +92,43 @@ else
   fi
 fi
 
+# --- resolve user: nigdy root ze stat; preferuj manifest / site_user ---
+hm_backup_json_str() {
+  local json="$1" key="$2"
+  printf '%s' "${json}" | sed -n "s/.*\"${key}\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p" | head -1
+}
+# shellcheck disable=SC1091
+source commands/backup/restore.sh 2>/dev/null || true
+if declare -F hm_backup_resolve_restore_user >/dev/null 2>&1; then
+  HM_SITE_USER=root
+  got_ru="$(hm_backup_resolve_restore_user "shop.example.test" '{"site_user":"shopexam"}' "" 2>/dev/null || true)"
+  assert_eq "resolve-user-from-snap" "${got_ru}" "shopexam"
+  HM_SITE_USER=root
+  if hm_backup_resolve_restore_user "x.test" '{}' "" >/dev/null 2>&1; then
+    echo "FAIL resolve-reject-root"
+    fail=1
+  else
+    echo "OK   resolve-reject-root"
+  fi
+  unset HM_SITE_USER
+else
+  echo "FAIL resolve-fn-missing"
+  fail=1
+fi
+if grep -q 'hm_backup_preflight_db_dumps' commands/backup/restore.sh \
+  && grep -q 'hm_backup_resolve_restore_user' commands/backup/restore.sh; then
+  echo "OK   restore-uses-resolve-and-preflight"
+else
+  echo "FAIL restore-uses-resolve-and-preflight"
+  fail=1
+fi
+if grep -q 'hm_site_manifest_user' commands/_shared/sites/discover.sh; then
+  echo "OK   discover-prefers-manifest-user"
+else
+  echo "FAIL discover-prefers-manifest-user"
+  fail=1
+fi
+
 # Kontrakt kodu (zawsze): home + wnętrze public_html → webgrp
 if grep -q 'chown -h "${user}:${webgrp}" -- "${target_dir}"' commands/backup/restore.sh; then
   echo "OK   ownership-home-uses-webgrp"

@@ -148,4 +148,19 @@ cmd_cron_run backup --timeout 2s -- "${root}/ok.sh" >/dev/null
 trp="$(trap -p RETURN || true)"
 [[ -z "${trp}" ]] && ok trap-clean || bad trap-clean
 
+# walidacja --every / --grace + status nie pada na uszkodzonym every
+if cmd_cron monitor add badspec --every 'x; id' >/dev/null 2>&1; then bad every-reject-shell; else ok every-reject-shell; fi
+if cmd_cron monitor add zero --every 0m >/dev/null 2>&1; then bad every-reject-zero; else ok every-reject-zero; fi
+if cmd_cron monitor add short --every 30s >/dev/null 2>&1; then bad every-reject-short; else ok every-reject-short; fi
+mkdir -p "${HM_CRON_MON}/broken"
+printf 'x; id\n' > "${HM_CRON_MON}/broken/every"
+printf '900\n' > "${HM_CRON_MON}/broken/grace"
+printf 'end=1\nrc=0\n' > "${HM_CRON_MON}/broken/state"
+printf 'end=1\nrc=0\n' > "${HM_CRON_MON}/backup/state"
+export HM_CRON_NOW=100
+st_b="$(cmd_cron monitor status 2>"${root}/status.err" || true)"
+printf '%s\n' "${st_b}" | grep -q 'uszkodzona-konfiguracja\|broken' && ok status-broken-continue || bad status-broken-continue
+printf '%s\n' "${st_b}" | grep -q 'backup' && ok status-continues-after-broken || bad status-continues-after-broken
+grep -q 'syntax error' "${root}/status.err" 2>/dev/null && bad status-no-arith-crash || ok status-no-arith-crash
+
 [[ "${fail}" -eq 0 ]] && echo "ALL PASSED" || { echo "FAILED"; exit 1; }

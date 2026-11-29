@@ -255,7 +255,13 @@ hm_users_filter_valid_keys() {
   : > "${dest}"
   while IFS= read -r line || [[ -n "${line}" ]]; do
     [[ -z "${line}" || "${line}" == \#* ]] && continue
-    [[ "${line}" =~ ^(ssh-|ecdsa-|sk-) ]] || continue
+    # jedna linia bez sterujących; preferuj wspólny walidator access
+    if declare -F hm_access_is_valid_ssh_key_line >/dev/null 2>&1; then
+      hm_access_is_valid_ssh_key_line "${line}" || continue
+    else
+      [[ "${line}" == *$'\n'* || "${line}" == *$'\r'* ]] && continue
+      [[ "${line}" =~ ^[[:space:]]*(ssh-|ecdsa-|sk-)[[:space:]]+[A-Za-z0-9+/=]+([[:space:]]+[^[:cntrl:]]*)?$ ]] || continue
+    fi
     if [[ "${HMTOOLS_TEST:-}" == "1" ]]; then
       printf '%s\n' "${line}" >> "${dest}"
       n=$((n + 1))

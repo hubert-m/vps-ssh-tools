@@ -112,6 +112,11 @@ if [[ "${cmd}" == "inspect" ]]; then
     else
       echo 'False'
     fi
+  elif [[ "${fmt}" == *Config.Healthcheck* ]] || [[ "${fmt}" == *Healthcheck.Test* ]]; then
+    if [[ -n "${HM_DOCKER_INSPECT_HCDEF:-}" ]]; then
+      _v="$(printf '%s' "${HM_DOCKER_INSPECT_HCDEF}" | tr ';' '\n' | sed -n "s/^${target}=//p" | head -1)"
+      echo "${_v}"
+    elif [[ "${target}" == "cid1" ]]; then echo ''; else echo 'CMD-SHELL'; fi
   elif [[ "${fmt}" == *Healthcheck* ]]; then
     if [[ "${target}" == "cid1" ]]; then echo 'no'; else echo 'yes'; fi
   elif [[ "${fmt}" == *Privileged* ]]; then
@@ -349,7 +354,19 @@ if hm_docker_health_ok app_staging; then
 else
   bad health-skip-compose-run-oneoff
 fi
-unset HM_DOCKER_INSPECT_STATUS HM_DOCKER_INSPECT_EXIT HM_DOCKER_INSPECT_RESTART HM_DOCKER_INSPECT_HEALTH HM_DOCKER_INSPECT_ONEOFF
+# exited 0 + restart no + healthcheck zdefiniowany → FAIL (nie oneshot)
+export HM_DOCKER_INSPECT_STATUS='cid1=exited;cid2=running'
+export HM_DOCKER_INSPECT_EXIT='cid1=0;cid2=0'
+export HM_DOCKER_INSPECT_RESTART='cid1=no;cid2=unless-stopped'
+export HM_DOCKER_INSPECT_HEALTH='cid1=;cid2=healthy'
+export HM_DOCKER_INSPECT_HCDEF='cid1=CMD-SHELL;cid2=CMD-SHELL'
+unset HM_DOCKER_INSPECT_ONEOFF
+if hm_docker_health_ok app_staging; then
+  bad health-exited-with-healthcheck-fail
+else
+  ok health-exited-with-healthcheck-fail
+fi
+unset HM_DOCKER_INSPECT_STATUS HM_DOCKER_INSPECT_EXIT HM_DOCKER_INSPECT_RESTART HM_DOCKER_INSPECT_HEALTH HM_DOCKER_INSPECT_HCDEF HM_DOCKER_INSPECT_ONEOFF
 export DOCKER_BIN="${DOCKER_BIN_SAVE}"
 export HM_DOCKER_HEALTH=ok
 

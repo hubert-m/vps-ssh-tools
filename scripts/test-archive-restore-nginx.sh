@@ -191,16 +191,22 @@ else
   fail "(7) brak fpm 8.3: $(cat "${RELOAD_LOG}")"
 fi
 
-# --- (8) apache: restore włącza sites-enabled (jak a2ensite) ---
+# --- (8) apache: restore włącza sites-enabled (jak a2ensite) + ensure_modules ---
 AP_DOMAIN="ap2.example.test"
 mkdir -p "${TMP}/apache2/sites-available" "${TMP}/apache2/sites-enabled" "${TMP}/snap-ap"
-printf 'ServerName %s\n' "${AP_DOMAIN}" > "${TMP}/apache2/sites-available/${AP_DOMAIN}.conf"
+# vhost z ProxyPassMatch w archiwum → ensure php-fpm po restore
+{
+  printf 'ServerName %s\n' "${AP_DOMAIN}"
+  printf 'ProxyPassMatch ^/(.*\\.php) unix:/run/php.sock|fcgi://localhost\n'
+} > "${TMP}/apache2/sites-available/${AP_DOMAIN}.conf"
 # brak sites-enabled — stan po samym tarze bez symlinka
 rm -f "${TMP}/apache2/sites-enabled/${AP_DOMAIN}.conf"
 printf '{"type":"archive","webserver":"apache","php":"8.3","status":"ok"}\n' \
   > "${TMP}/snap-ap/manifest.json"
 tar -C "${TMP}" -czf "${TMP}/snap-ap/webserver.tar.gz" \
   "apache2/sites-available/${AP_DOMAIN}.conf"
+# usuń lokalny conf — restore ma go odtworzyć z tara
+rm -f "${TMP}/apache2/sites-available/${AP_DOMAIN}.conf"
 # hm_backup_restore_tar_to_root rozpakowuje do / — w teście mockujemy lokalnie
 hm_backup_restore_tar_to_root() {
   local remote_file="$1"
@@ -219,6 +225,12 @@ hm_site_web_conf_path() {
   fi
 }
 hm_site_web_validate() { return 0; }
+A2ENMOD_LOG="${TMP}/a2enmod.log"
+: > "${A2ENMOD_LOG}"
+hm_site_web_apache_ensure_modules() {
+  printf 'ensure:%s\n' "${1:-}" >> "${A2ENMOD_LOG}"
+  return 0
+}
 # Nadpisz enable po source, żeby używał TMP (nie /etc)
 hm_site_web_apache_enable() {
   local dest="$2" base en
@@ -237,6 +249,11 @@ if [[ "${rc}" -eq 0 && -e "${TMP}/apache2/sites-enabled/${AP_DOMAIN}.conf" ]]; t
   pass "(8) apache restore → sites-enabled"
 else
   fail "(8) apache sites-enabled po restore (rc=${rc})"
+fi
+if grep -qx 'ensure:php-fpm' "${A2ENMOD_LOG}"; then
+  pass "(8) apache restore → ensure_modules php-fpm"
+else
+  fail "(8) ensure_modules: $(cat "${A2ENMOD_LOG}" 2>/dev/null || echo empty)"
 fi
 # collect apache: sites-enabled gdy istnieje
 ln -sfn "../sites-available/${AP_DOMAIN}.conf" "${TMP}/apache2/sites-enabled/${AP_DOMAIN}.conf"

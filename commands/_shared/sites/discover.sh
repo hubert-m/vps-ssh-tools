@@ -240,6 +240,15 @@ hm_resolve_site_paths() {
     status="suspended"
   fi
 
+  # Manifest kreatora (prawda o userze) — zanim stat HOME (po przerwanym restore HOME bywa root:root)
+  if [[ -z "${user}" ]] && declare -F hm_site_manifest_path >/dev/null 2>&1 \
+    && declare -F hm_site_manifest_user >/dev/null 2>&1; then
+    local _man
+    _man="$(hm_site_manifest_path "${domain}" 2>/dev/null || true)"
+    if [[ -n "${_man}" && -f "${_man}" ]]; then
+      user="$(hm_site_manifest_user "${_man}" 2>/dev/null || true)"
+    fi
+  fi
   # właściciel katalogu strony (CyberPanel externalApp bywa puste dla Node)
   if [[ -z "${user}" && -n "${root}" && -d "${root}" ]]; then
     user="$(stat -c '%U' "${root}" 2>/dev/null || true)"

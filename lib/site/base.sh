@@ -499,6 +499,7 @@ hm_site_base_check() {
     hm_warn "DNS A nie wskazuje na VPS — kontynuuję bez SSL."
   fi
   HM_SITE_BASE_CHILD="${child}"
+  HM_SITE_BASE_USER_EXPLICIT="${user_explicit}"
   return 0
 }
 
@@ -510,6 +511,21 @@ hm_site_base_apply() {
   [[ "${shell}" == "bash" ]] && shell="/bin/bash"
   local created=0 shared_user=0 envf prev_created
   envf="${home}/.config/hmtools/site.env"
+  # Pod alloc.lock: ponów unique tylko dla auto-usera (nie --user / --child-of)
+  if [[ -z "${child}" && "${HM_SITE_BASE_USER_EXPLICIT:-0}" -eq 0 && "${HM_SITE_RESUME:-}" != "1" ]] \
+      && hm_site_base_user_exists "${user}" \
+      && [[ ! -f "${envf}" ]]; then
+    local free
+    free="$(hm_site_base_unique_user "${user}" 2>/dev/null || true)"
+    if [[ -n "${free}" && "${free}" != "${user}" ]]; then
+      hm_warn "Kolizja usera ${user} (równoległy site new) — używam ${free}."
+      user="${free}"
+      HM_SITE_BASE_USER="${user}"
+      HM_SITE_USER="${user}"
+      home="$(hm_site_home "${domain}")"
+      envf="${home}/.config/hmtools/site.env"
+    fi
+  fi
   if [[ -n "${child}" ]]; then
     shared_user=1
   elif hm_site_base_user_exists "${user}"; then

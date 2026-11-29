@@ -40,6 +40,9 @@ assert_bad "empty" ""
 assert_bad "comment-only" "# ssh-ed25519 AAAA comment"
 assert_bad "no-type" "AAAAIJustAFakeKeyForUnitTest"
 assert_bad "garbage" "not-a-key at all"
+assert_bad "multiline" $'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJustAFakeKeyForUnitTest a\nssh-rsa AAAAinjected x'
+assert_bad "options-prefix" 'command="/bin/sh",no-pty ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJustAFakeKeyForUnitTest x'
+assert_bad "crlf" $'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJustAFakeKeyForUnitTest x\r'
 
 # Regresja: grep -c przy 0 kluczy + `|| echo 0` dawało „0\n0”
 empty_keys="$(mktemp "${TMPDIR:-/tmp}/hmtools-ak-empty.XXXXXX")"

@@ -249,6 +249,15 @@ else
 fi
 rm -f "${passf}"
 
+# --- po clone DB: .{cel}.dbs musi mieć mysql (webs delete DROP) ---
+if grep -A40 'hm_clone_mysql_import_quiet' commands/clone/main.sh \
+  | grep -q 'hm_site_manifest_record_db'; then
+  echo "OK   clone-records-db-for-delete"
+else
+  echo "FAIL clone-records-db-for-delete"
+  fail=1
+fi
+
 # --- umask nie przecieka z hm_clone_mysql_create_quiet ---
 umask 022
 before="$(umask)"
@@ -277,6 +286,8 @@ rm -f "${passf2}"
 mkdir -p "${FAKE_HOME}/blog.test/public_html" "${FAKE_HOME}/other.test/public_html"
 printf 'BLOG\n' > "${FAKE_HOME}/blog.test/public_html/index.html"
 printf 'OTHER_KEEP\n' > "${FAKE_HOME}/other.test/public_html/index.html"
+printf 'docRoot x\n' > "${FAKE_HOME}/blog.test/vhconf.conf"
+printf 'docRoot x\n' > "${FAKE_HOME}/other.test/vhconf.conf"
 export HMTOOLS_STATE_DIR="${tmpdir}/state"
 mkdir -p "${HMTOOLS_STATE_DIR}"
 # przywróć prawdziwy snap (wcześniej zmockowany fail)
@@ -331,11 +342,13 @@ SITE_NEW_LOG="${tmpdir}/site-new.log"
 cmd_site_new() {
   printf 'site_new:%s\n' "$*" >> "${SITE_NEW_LOG}"
   mkdir -p "${FAKE_HOME}/$1/public_html"
+  printf 'docRoot x\n' > "${FAKE_HOME}/$1/vhconf.conf"
   return 0
 }
 cmd_site_create() {
   printf 'site_create:%s\n' "$*" >> "${SITE_NEW_LOG}"
   mkdir -p "${FAKE_HOME}/$1/public_html"
+  printf 'docRoot x\n' > "${FAKE_HOME}/$1/vhconf.conf"
   return 0
 }
 hm_find_site_by_arg_exact() {
@@ -348,6 +361,21 @@ hm_site_manifest_path() { printf '%s' "${tmpdir}/manifests/$1.json"; }
 mkdir -p "${tmpdir}/manifests"
 printf '{"webserver":"nginx","runtime":{"type":"php","version":"8.3"}}' > "${tmpdir}/manifests/blog.test.json"
 export WEBSERVER=nginx
+# HOME bez vhosta → dokończenie (nie „używam”)
+mkdir -p "${FAKE_HOME}/half.blog.test/public_html"
+rm -f "${FAKE_HOME}/half.blog.test/vhconf.conf"
+: > "${SITE_NEW_LOG}"
+if hm_clone_ensure_target_site blog.test half.blog.test 8.3 >/dev/null 2>&1 \
+  && grep -q 'site_new:half.blog.test' "${SITE_NEW_LOG}" \
+  && grep -q -- '--adopt' "${SITE_NEW_LOG}" \
+  && [[ -f "${FAKE_HOME}/half.blog.test/vhconf.conf" ]]; then
+  echo "OK   ensure-incomplete-repairs-vhost"
+else
+  echo "FAIL ensure-incomplete-repairs-vhost"
+  cat "${SITE_NEW_LOG}" >&2 || true
+  fail=1
+fi
+: > "${SITE_NEW_LOG}"
 # HM_SITE_PHP=? (jak webs na nginx) → wersja z manifestu, nie stałe 8.2
 if hm_clone_ensure_target_site blog.test newstg.blog.test '?' >/dev/null \
   && grep -q 'site_new:newstg.blog.test' "${SITE_NEW_LOG}" \

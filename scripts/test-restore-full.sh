@@ -232,6 +232,20 @@ if hm_backup_apply_system_stage "${stage}" "${FAKE_ROOT}" >/dev/null 2>&1; then
 else
   fail "(d) drugi apply system rc"
 fi
+# KEEP=0: bez tworzenia archiwum + ostrzeżenie (nie kasuj świeżej kopii po info)
+export HM_BACKUP_PRE_SYSTEM_KEEP=0 BACKUP_PRE_SYSTEM_KEEP=0
+export HM_BACKUP_PRE_RESTORE_KEEP=0 BACKUP_PRE_RESTORE_KEEP=0
+printf 'OLD3\n' > "${FAKE_ROOT}/etc/ssh_config_hmtest"
+out_k0="$(hm_backup_apply_system_stage "${stage}" "${FAKE_ROOT}" 2>&1)" || true
+n_k0="$(find "${HM_BACKUP_PRE_SYSTEM_DIR}" -maxdepth 1 -name 'system-*.tar.gz' 2>/dev/null | wc -l | tr -d ' ')"
+if [[ "${n_k0}" -eq 0 ]] && printf '%s' "${out_k0}" | grep -qi 'KEEP=0' \
+  && ! printf '%s' "${out_k0}" | grep -qi 'Kopia pre-restore system →'; then
+  pass "(d) KEEP=0 bez kopii system + ostrzeżenie"
+else
+  fail "(d) KEEP=0: n=${n_k0} out=$(printf '%s' "${out_k0}" | tr '\n' '|')"
+fi
+export HM_BACKUP_PRE_SYSTEM_KEEP=1 BACKUP_PRE_SYSTEM_KEEP=1
+export HM_BACKUP_PRE_RESTORE_KEEP=1 BACKUP_PRE_RESTORE_KEEP=1
 # nieudana kopia pre-restore ⇒ dest nietknięty
 FAKE2="${TMP}/sysroot2"
 mkdir -p "${FAKE2}/etc"

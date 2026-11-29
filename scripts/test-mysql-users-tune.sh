@@ -72,6 +72,7 @@ hm_mysql_exec() {
 source commands/mysql/main.sh
 
 hm_mysql_user_protected root && ok protect-root || bad protect-root
+hm_mysql_user_protected mysql && ok protect-mysql || bad protect-mysql
 hm_mysql_user_protected cyberpanel && ok protect-cp || bad protect-cp
 hm_mysql_user_protected wpuser && { bad protect-wp; } || ok protect-wp-ok
 

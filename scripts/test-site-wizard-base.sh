@@ -324,6 +324,15 @@ else
   grep -qi 'nie istnieje' "${root}/badparent.err" && ok "parent-user-missing" || bad "parent-user-missing-msg"
 fi
 
+# równoległy site new: alloc.lock + unique pod apply
+if declare -F hm_tx_alloc_lock >/dev/null 2>&1 \
+  && grep -q 'hm_tx_alloc_lock' commands/site-create/wizard-db.sh \
+  && grep -q 'Kolizja usera .*równoległy' lib/site/base.sh; then
+  ok "alloc-lock-parallel-site-new"
+else
+  bad "alloc-lock-parallel-site-new"
+fi
+
 if [[ "${fail}" -eq 0 ]]; then
   echo "ALL PASSED"
 else

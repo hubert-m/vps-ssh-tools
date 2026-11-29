@@ -159,6 +159,56 @@ hm_tx_pkg_lock() {
   hm_tx_acquire "${HM_SITE_LOCK_DIR:-/run/hmtools}/pkg.lock" "instalacja pakietów"
 }
 
+# Globalny lock alokacji skrótu usera + CREATE DATABASE (osobny FD — nie zdejmuje locka domeny).
+hm_tx_alloc_lock() {
+  local path="${HM_SITE_LOCK_DIR:-/run/hmtools}/alloc.lock" fd wait_s
+  if [[ -n "${HM_TX_ALLOC_FD:-}" ]]; then
+    return 0
+  fi
+  mkdir -p "$(dirname "${path}")"
+  wait_s="${HM_TX_ALLOC_WAIT:-120}"
+  [[ "${wait_s}" =~ ^[0-9]+$ ]] || wait_s=120
+  if command -v flock >/dev/null 2>&1; then
+    exec {fd}>>"${path}" || return 1
+    if ! flock -w "${wait_s}" "${fd}"; then
+      eval "exec ${fd}>&-" 2>/dev/null || true
+      hm_err "Lock: alokacja usera/bazy zajęta zbyt długo (${wait_s}s)."
+      return 1
+    fi
+    HM_TX_ALLOC_FD="${fd}"
+    return 0
+  fi
+  # bez flock: PID + krótkie oczekiwanie
+  local i=0 pid
+  while [[ "${i}" -lt "${wait_s}" ]]; do
+    if [[ -f "${path}" ]]; then
+      pid="$(head -1 "${path}" 2>/dev/null || true)"
+      if [[ -n "${pid}" && "${pid}" != "$$" ]] && kill -0 "${pid}" 2>/dev/null; then
+        sleep 1
+        i=$((i + 1))
+        continue
+      fi
+    fi
+    printf '%s\n' "$$" > "${path}"
+    chmod 0600 "${path}" 2>/dev/null || true
+    HM_TX_ALLOC_FD="pid"
+    return 0
+  done
+  hm_err "Lock: alokacja usera/bazy zajęta zbyt długo (${wait_s}s)."
+  return 1
+}
+
+hm_tx_alloc_unlock() {
+  if [[ -n "${HM_TX_ALLOC_FD:-}" && "${HM_TX_ALLOC_FD}" != "pid" ]]; then
+    flock -u "${HM_TX_ALLOC_FD}" 2>/dev/null || true
+    eval "exec ${HM_TX_ALLOC_FD}>&-" 2>/dev/null || true
+  fi
+  if [[ "${HM_TX_ALLOC_FD:-}" == "pid" ]]; then
+    rm -f "${HM_SITE_LOCK_DIR:-/run/hmtools}/alloc.lock" 2>/dev/null || true
+  fi
+  unset HM_TX_ALLOC_FD
+}
+
 hm_tx_unlock() {
   if [[ -n "${HM_TX_LOCK_FD:-}" ]]; then
     flock -u "${HM_TX_LOCK_FD}" 2>/dev/null || true
@@ -167,6 +217,7 @@ hm_tx_unlock() {
   [[ -n "${HM_TX_LOCK:-}" && -f "${HM_TX_LOCK}" ]] && rm -f "${HM_TX_LOCK}"
   HM_TX_LOCK=""
   HM_TX_LOCK_FD=""
+  hm_tx_alloc_unlock
 }
 
 # Journal per domena: …/journal/<domena>/<stamp>.log (bez kolizji prefiksu).
@@ -329,10 +380,12 @@ hm_tx_undo_legacy() {
       if [[ "${path}" == "--remove "* ]]; then
         path="${path#--remove }"
         [[ -n "${path}" && "${path}" != *" "* ]] || return 1
-        userdel --remove -- "${path}"
+        id "${path}" >/dev/null 2>&1 || return 0
+        userdel --remove -- "${path}" 2>/dev/null || true
       else
         [[ -n "${path}" && "${path}" != *" "* ]] || return 1
-        userdel -- "${path}"
+        id "${path}" >/dev/null 2>&1 || return 0
+        userdel -- "${path}" 2>/dev/null || true
       fi
       ;;
     *) return 1 ;;

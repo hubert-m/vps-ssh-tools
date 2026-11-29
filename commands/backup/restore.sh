@@ -389,6 +389,76 @@ hm_backup_restore_recreate_db() {
 
 # Po restore: user:user wewnątrz, ale public_html/docroot zachowuje grupę WWW (nogroup/lsadm) — jak perms fix.
 # Symlinki: chown -h (bez follow) — inaczej live/ → archive i skróty dostają root:root.
+# User serwisu do chown: manifest kreatora → site_user ze snapshota → unix-account → HM_SITE_USER.
+# Nigdy root/nobody/www-* (HOME po kill może być root:root — nie bierz z stat).
+hm_backup_resolve_restore_user() {
+  local domain="${1:-}" man_json="${2:-}" unix_name="${3:-}"
+  local u="" man=""
+  if [[ -n "${domain}" ]] && declare -F hm_site_manifest_path >/dev/null 2>&1 \
+    && declare -F hm_site_manifest_user >/dev/null 2>&1; then
+    man="$(hm_site_manifest_path "${domain}" 2>/dev/null || true)"
+    if [[ -n "${man}" && -f "${man}" ]]; then
+      u="$(hm_site_manifest_user "${man}" 2>/dev/null || true)"
+    fi
+  fi
+  if [[ -z "${u}" && -n "${man_json}" ]] && declare -F hm_backup_json_str >/dev/null 2>&1; then
+    u="$(hm_backup_json_str "${man_json}" "site_user")"
+  fi
+  [[ -z "${u}" && -n "${unix_name}" ]] && u="${unix_name}"
+  if [[ -z "${u}" && -n "${HM_SITE_USER:-}" ]]; then
+    u="${HM_SITE_USER}"
+  fi
+  case "${u}" in
+    root|nobody|www-data|apache|nginx|UNKNOWN|"") return 1 ;;
+  esac
+  printf '%s' "${u}"
+  return 0
+}
+
+# gzip -t wszystkich dumpów DB PRZED podmianą plików (niespójność pliki≠DB).
+hm_backup_preflight_db_dumps() {
+  local remote_base="$1"
+  local json db_raw name db_tmp f
+  [[ -n "${remote_base}" ]] || return 0
+  json="$(hm_backup_cat_manifest "${remote_base}" 2>/dev/null || true)"
+  db_raw=""
+  if [[ -n "${json}" ]]; then
+    db_raw="$(hm_backup_json_arr "${json}" "databases" 2>/dev/null || true)"
+    db_raw="${db_raw//\"/}"
+    db_raw="${db_raw// /}"
+  fi
+  if [[ -z "${db_raw}" ]]; then
+    while IFS= read -r f; do
+      [[ -n "${f}" ]] || continue
+      name="${f%.sql.gz}"
+      name="${name##*/}"
+      [[ -n "${name}" ]] || continue
+      if [[ -z "${db_raw}" ]]; then db_raw="${name}"; else db_raw="${db_raw},${name}"; fi
+    done < <(rclone lsf "${remote_base}/db/" 2>/dev/null | grep '\.sql\.gz$' || true)
+  fi
+  [[ -n "${db_raw}" ]] || return 0
+  local -a _dbs=()
+  IFS=',' read -r -a _dbs <<< "${db_raw}"
+  for name in "${_dbs[@]}"; do
+    [[ -n "${name}" ]] || continue
+    hm_is_valid_db_name "${name}" || continue
+    db_tmp="$(hm_mktemp .sql.gz)"
+    if ! hm_backup_fetch_maybe_decrypt "${remote_base}/db" "${name}.sql.gz" "${db_tmp}" 2>/dev/null \
+        && ! hm_backup_r_cat "${remote_base}/db/${name}.sql.gz" > "${db_tmp}" 2>/dev/null; then
+      rm -f "${db_tmp}"
+      hm_err "Preflight: nie pobrano dumpa ${name}.sql.gz — bez zmian na serwisie."
+      return 1
+    fi
+    if ! gzip -t "${db_tmp}" 2>/dev/null; then
+      rm -f "${db_tmp}"
+      hm_err "Preflight: dump ${name}.sql.gz uszkodzony (gzip -t) — pliki i bazy nietknięte."
+      return 1
+    fi
+    rm -f "${db_tmp}"
+  done
+  return 0
+}
+
 hm_backup_restore_fix_ownership() {
   local target_dir="$1"
   local user="$2"
@@ -839,6 +909,16 @@ hm_backup_restore_webstack_from_archive() {
         if [[ "${web}" == "nginx" ]] && declare -F hm_site_web_nginx_enable >/dev/null 2>&1; then
           link="$(hm_site_web_nginx_enable "${domain}" "${path}" 2>/dev/null || true)"
         elif [[ "${web}" == "apache" ]] && declare -F hm_site_web_apache_enable >/dev/null 2>&1; then
+          # DR: świeży apache bez proxy_fcgi → ProxyPassMatch / 500 mimo „reload OK”
+          if declare -F hm_site_web_apache_ensure_modules >/dev/null 2>&1; then
+            local _akind="static"
+            if grep -qE 'ProxyPassMatch|fcgi://' "${path}" 2>/dev/null; then
+              _akind="php-fpm"
+            elif grep -qE 'ProxyPass[[:space:]]' "${path}" 2>/dev/null; then
+              _akind="proxy"
+            fi
+            hm_site_web_apache_ensure_modules "${_akind}" || true
+          fi
           link="$(hm_site_web_apache_enable "${domain}" "${path}" 2>/dev/null || true)"
         fi
         [[ -n "${link}" ]] && hm_info "sites-enabled: ${link}"
@@ -2407,12 +2487,28 @@ _hm_backup_restore_body() {
       fi
     fi
   fi
+  # User serwisu: manifest kreatora / snapshot — nie root ze stat HOME (po kill)
+  local _own_resolved=""
+  _own_resolved="$(hm_backup_resolve_restore_user "${domain}" "${man_json}" "${unix_name}" 2>/dev/null || true)"
+  if [[ -n "${_own_resolved}" ]]; then
+    if [[ -n "${HM_SITE_USER:-}" && "${HM_SITE_USER}" != "${_own_resolved}" ]]; then
+      hm_info "User serwisu z manifestu: ${_own_resolved} (zamiast ${HM_SITE_USER})"
+    fi
+    HM_SITE_USER="${_own_resolved}"
+  else
+    case "${HM_SITE_USER:-}" in
+      root|nobody|www-data|apache|nginx|UNKNOWN) HM_SITE_USER="" ;;
+    esac
+  fi
   # Child archive często BEZ unix-account.meta — wykryj shared live (ten sam user na innej domenie)
   if [[ "${skip_unix_shared}" -eq 0 ]]; then
     local live_user="${HM_SITE_USER:-${unix_name:-}}"
     if [[ -z "${live_user}" ]]; then
       live_user="$(hm_backup_json_str "${man_json}" "site_user")"
     fi
+    case "${live_user}" in
+      root|nobody|www-data|apache|nginx|UNKNOWN) live_user="" ;;
+    esac
     if [[ -n "${live_user}" ]] && hm_backup_site_user_shared_live "${live_user}" "${domain}"; then
       skip_unix_shared=1
       [[ -z "${HM_SITE_USER:-}" ]] && HM_SITE_USER="${live_user}"
@@ -2583,6 +2679,11 @@ _hm_backup_restore_body() {
     created_target=1
   fi
 
+  # Dumpy DB przed podmianą plików — uszkodzony gzip nie zostawia niespójnego serwisu
+  if [[ "${files_only}" -eq 0 && "${db_only}" -eq 0 ]]; then
+    hm_backup_preflight_db_dumps "${remote_base}" || return 1
+  fi
+
   # Pliki NAJPIERW (walidacja+staging) — Unix/cron dopiero po udanym rozpakowaniu
   if [[ "${db_only}" -eq 0 ]]; then
     if ! hm_backup_restore_files "${remote_base}" "${target_dir}" "${overwrite_files}"; then
@@ -2600,6 +2701,9 @@ _hm_backup_restore_body() {
         hm_err "Odtworzenie konta Unix nieudane / kolizja — pliki już odtworzone."
         return 1
       fi
+      # po useradd odśwież usera z meta / manifestu
+      _own_resolved="$(hm_backup_resolve_restore_user "${domain}" "${man_json}" "${unix_name}" 2>/dev/null || true)"
+      [[ -n "${_own_resolved}" ]] && HM_SITE_USER="${_own_resolved}"
     fi
     if [[ "${restore_ols}" -eq 1 ]]; then
       hm_backup_restore_ols_from_archive "${domain}" "${remote_base}" || {
@@ -2613,11 +2717,19 @@ _hm_backup_restore_body() {
         return 1
       }
     fi
+    if [[ -z "${HM_SITE_USER:-}" ]]; then
+      _own_resolved="$(hm_backup_resolve_restore_user "${domain}" "${man_json}" "${unix_name}" 2>/dev/null || true)"
+      [[ -n "${_own_resolved}" ]] && HM_SITE_USER="${_own_resolved}"
+    fi
     if [[ -n "${HM_SITE_USER:-}" ]] && id "${HM_SITE_USER}" >/dev/null 2>&1; then
       hm_backup_restore_fix_ownership "${target_dir}" "${HM_SITE_USER}" "${HM_SITE_DOCROOT:-}" \
         || hm_warn "chown częściowo nieudany (kontynuuję)."
     elif [[ -n "${HM_SITE_USER:-}" ]] && ! id "${HM_SITE_USER}" >/dev/null 2>&1; then
-      hm_warn "Unix user ${HM_SITE_USER} nie istnieje (brak unix-account.meta / useradd) — pliki w ${target_dir} mogą być root:root."
+      hm_err "Unix user ${HM_SITE_USER} nie istnieje — odmowa zakończenia z root:root (utwórz usera lub archive z unix-account)."
+      return 1
+    else
+      hm_err "Brak poprawnego usera serwisu (manifest/site_user) — odmowa zakończenia z root:root."
+      return 1
     fi
     if [[ "${restore_ssl}" -eq 1 ]]; then
       hm_backup_restore_ssl "${remote_base}" "${domain}" || hm_warn "SSL restore nieudany — sprawdź certbot/acme."
@@ -2730,26 +2842,35 @@ hm_backup_apply_system_stage() {
   done < <(cd "${sys_stage}" && find . -mindepth 1 \( -type f -o -type l \) -print0)
   if [[ -s "${listf}" ]]; then
     # Katalog 0700 + plik 0600 (sudoers/manifesty/klucze — nie dla usera serwisu)
+    local keep_sys
+    keep_sys="${HM_BACKUP_PRE_SYSTEM_KEEP:-${BACKUP_PRE_SYSTEM_KEEP:-${HM_BACKUP_PRE_RESTORE_KEEP:-${BACKUP_PRE_RESTORE_KEEP:-1}}}}"
+    [[ "${keep_sys}" =~ ^[0-9]+$ ]] || keep_sys=1
     if ! ( umask 077; mkdir -p -- "${pre_dir}" ); then
       hm_err "Nie można utworzyć ${pre_dir} — ${dest} nietknięty."
       rm -f -- "${listf}"
       return 1
     fi
     chmod 0700 -- "${pre_dir}" 2>/dev/null || true
-    hm_backup_prune_pre_system_arcs "${pre_dir}"
-    stamp="$(date +%Y%m%d-%H%M%S)"
-    pre_arc="${pre_dir}/system-${stamp}.tar.gz"
-    if ! (
-      umask 077
-      tar --no-recursion -C "${dest}" -czf "${pre_arc}" --files-from="${listf}"
-    ); then
-      hm_err "Nie udało się zapisać pre-restore system (${pre_arc}) — ${dest} nietknięty."
-      rm -f -- "${pre_arc}" "${listf}"
-      return 1
+    # KEEP=0: bez kopii (jak pliki) — nie twórz i nie twierdź, że ścieżka istnieje
+    if [[ "${keep_sys}" -eq 0 ]]; then
+      hm_warn "BACKUP_PRE_SYSTEM_KEEP=0 — bez kopii pre-restore system."
+      hm_backup_prune_pre_system_arcs "${pre_dir}"
+    else
+      hm_backup_prune_pre_system_arcs "${pre_dir}"
+      stamp="$(date +%Y%m%d-%H%M%S)"
+      pre_arc="${pre_dir}/system-${stamp}.tar.gz"
+      if ! (
+        umask 077
+        tar --no-recursion -C "${dest}" -czf "${pre_arc}" --files-from="${listf}"
+      ); then
+        hm_err "Nie udało się zapisać pre-restore system (${pre_arc}) — ${dest} nietknięty."
+        rm -f -- "${pre_arc}" "${listf}"
+        return 1
+      fi
+      chmod 0600 -- "${pre_arc}" 2>/dev/null || true
+      hm_backup_prune_pre_system_arcs "${pre_dir}"
+      hm_info "Kopia pre-restore system → ${pre_arc} (0600)"
     fi
-    chmod 0600 -- "${pre_arc}" 2>/dev/null || true
-    hm_backup_prune_pre_system_arcs "${pre_dir}"
-    hm_info "Kopia pre-restore system → ${pre_arc} (0600)"
   fi
   rm -f -- "${listf}"
   # Tylko top-level (etc, var, …); --no-overwrite-dir nie zmienia trybu istniejących katalogów (/)

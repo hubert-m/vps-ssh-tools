@@ -8,13 +8,25 @@ hm_cron_name_ok() {
   [[ "${1:-}" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]]
 }
 
+# Spec czasu: 1h / 15m / 30s / 3600 — tylko cyfry + opcjonalny sufiks. Zwraca sekundy lub 1.
+hm_cron_spec_ok() {
+  [[ "${1:-}" =~ ^[1-9][0-9]*[smh]?$ ]]
+}
+
 hm_cron_seconds() {
-  local spec="$1" n
+  local spec="$1" n unit=""
+  hm_cron_spec_ok "${spec}" || return 1
   case "${spec}" in
-    *h) n="${spec%h}"; printf '%s\n' "$(( n * 3600 ))" ;;
-    *m) n="${spec%m}"; printf '%s\n' "$(( n * 60 ))" ;;
-    *s) printf '%s\n' "${spec%s}" ;;
-    *) printf '%s\n' "${spec}" ;;
+    *h) n="${spec%h}"; unit=h ;;
+    *m) n="${spec%m}"; unit=m ;;
+    *s) n="${spec%s}"; unit=s ;;
+    *) n="${spec}"; unit=s ;;
+  esac
+  [[ "${n}" =~ ^[1-9][0-9]*$ ]] || return 1
+  case "${unit}" in
+    h) printf '%s\n' "$(( n * 3600 ))" ;;
+    m) printf '%s\n' "$(( n * 60 ))" ;;
+    *) printf '%s\n' "${n}" ;;
   esac
 }
 
@@ -241,7 +253,7 @@ hm_cron_run() {
 }
 
 hm_cron_monitor_add() {
-  local name="" every="" grace="15m" user=""
+  local name="" every="" grace="15m" user="" sec_e sec_g
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --every) every="${2:-}"; shift 2 || true ;;
@@ -256,11 +268,37 @@ hm_cron_monitor_add() {
     hm_err "Użycie: cron monitor add <nazwa> --every 1h [--grace 15m] [--user u]"
     return 1
   fi
+  if ! hm_cron_spec_ok "${every}"; then
+    hm_err "--every musi być np. 1h / 15m / 30s / 3600 (liczba ≥ 1)."
+    return 1
+  fi
+  if ! hm_cron_spec_ok "${grace}"; then
+    hm_err "--grace musi być np. 15m / 60s (liczba ≥ 1)."
+    return 1
+  fi
+  sec_e="$(hm_cron_seconds "${every}")" || return 1
+  sec_g="$(hm_cron_seconds "${grace}")" || return 1
+  # rozsądne minimum: every ≥ 60 s (unikaj alert-storm przy 0m)
+  if [[ "${sec_e}" -lt 60 ]]; then
+    hm_err "--every zbyt krótkie (${sec_e}s) — minimum 60s."
+    return 1
+  fi
+  if [[ -n "${user}" ]]; then
+    if [[ ! "${user}" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]]; then
+      hm_err "--user ma nieprawidłową nazwę: ${user}"
+      return 1
+    fi
+    # produkcja: konto musi istnieć; w teście wystarczy bezpieczna nazwa
+    if [[ "${HMTOOLS_TEST:-}" != "1" ]] && ! id -u "${user}" >/dev/null 2>&1; then
+      hm_err "--user ${user} nie istnieje w systemie."
+      return 1
+    fi
+  fi
   local dir
   dir="$(hm_cron_mon_root)/${name}"
   mkdir -p "${dir}"
-  hm_cron_seconds "${every}" > "${dir}/every"
-  hm_cron_seconds "${grace}" > "${dir}/grace"
+  printf '%s\n' "${sec_e}" > "${dir}/every"
+  printf '%s\n' "${sec_g}" > "${dir}/grace"
   if [[ -n "${user}" ]]; then
     printf '%s\n' "${user}" > "${dir}/user"
   fi
@@ -272,6 +310,7 @@ hm_cron_monitor_status() {
   root="$(hm_cron_mon_root)"
   [[ -d "${root}" ]] || { hm_info "Brak monitorowanych zadań."; return 0; }
   now="${HM_CRON_NOW:-$(date +%s)}"
+  [[ "${now}" =~ ^[0-9]+$ ]] || now=0
   for dir in "${root}"/*; do
     [[ -d "${dir}" ]] || continue
     name="$(basename "${dir}")"
@@ -281,8 +320,24 @@ hm_cron_monitor_status() {
     rc="$(sed -n 's/^rc=//p' "${dir}/state" | head -n 1)"
     every="$(tr -d '\r\n' < "${dir}/every" 2>/dev/null || echo 0)"
     grace="$(tr -d '\r\n' < "${dir}/grace" 2>/dev/null || echo 0)"
+    # Uszkodzona konfiguracja — alert + continue (nie przerywaj pętli / arytmetyki)
+    if ! [[ "${every}" =~ ^[0-9]+$ && "${grace}" =~ ^[0-9]+$ ]]; then
+      printf '%s\tuszkodzona-konfiguracja\n' "${name}"
+      hm_cron_alert "${name}" "uszkodzona-konfiguracja"
+      continue
+    fi
+    if [[ -n "${end}" ]] && ! [[ "${end}" =~ ^[0-9]+$ ]]; then
+      printf '%s\tuszkodzony-stan\n' "${name}"
+      hm_cron_alert "${name}" "uszkodzony-stan"
+      continue
+    fi
+    if [[ -n "${rc}" ]] && ! [[ "${rc}" =~ ^-?[0-9]+$ ]]; then
+      printf '%s\tuszkodzony-stan\n' "${name}"
+      hm_cron_alert "${name}" "uszkodzony-stan"
+      continue
+    fi
     printf '%s\trc=%s\n' "${name}" "${rc}"
-    if [[ "${rc}" != "0" ]]; then
+    if [[ -n "${rc}" && "${rc}" != "0" ]]; then
       hm_cron_alert "${name}" "rc=${rc}"
     fi
     if [[ -n "${end}" && $(( now - end )) -gt $(( every + grace )) ]]; then

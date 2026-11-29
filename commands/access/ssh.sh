@@ -171,10 +171,14 @@ hm_access_ssh_write_keys_file() {
 }
 
 hm_access_is_valid_ssh_key_line() {
-  local line="${1:-}"
+  local line="${1:-}" re
   [[ -n "${line}" ]] || return 1
+  # Jedna linia — odrzuć \n/\r (druga linia omijałaby walidację przy printf '%s\n')
+  [[ "${line}" == *$'\n'* || "${line}" == *$'\r'* ]] && return 1
   [[ "${line}" =~ ^[[:space:]]*# ]] && return 1
-  [[ "${line}" =~ ^[[:space:]]*(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)[[:space:]]+[A-Za-z0-9+/=]+ ]]
+  # Regex w zmiennej (inline $? myli parser); typ + blob + opcjonalny comment bez sterujących
+  re='^[[:space:]]*(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)[[:space:]]+[A-Za-z0-9+/=]+([[:space:]]+[^[:cntrl:]]*)?$'
+  [[ "${line}" =~ ${re} ]]
 }
 
 # Typ + blob (bez komentarza) — duplikat klucza mimo innego comment.

@@ -24,13 +24,16 @@ W kontekście bez [db] — pierwsza wykryta baza strony.
 --min-size: 1G, 1GB, 500M, 1024K lub bajty.
 EOF
 
-hm_mysql_user_protected() {
-  case "${1:-}" in
-    root|mysql.sys|mysql.session|mysql.infoschema|debian-sys-maint|cyberpanel|mariadb.sys)
-      return 0 ;;
-    *) return 1 ;;
-  esac
-}
+# Kanoniczna definicja: lib/db.sh (hm_mysql_user_protected). Fallback gdy test sourcuje tylko main.sh.
+if ! declare -F hm_mysql_user_protected >/dev/null 2>&1; then
+  hm_mysql_user_protected() {
+    case "${1:-}" in
+      root|mysql|mysql.sys|mysql.session|mysql.infoschema|debian-sys-maint|cyberpanel|mariadb.sys|phpmyadmin)
+        return 0 ;;
+      *) return 1 ;;
+    esac
+  }
+fi
 
 cmd_mysql_users() {
   local line user host pwd flag

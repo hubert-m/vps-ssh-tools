@@ -726,13 +726,36 @@ ORDER BY data_free DESC LIMIT 10;
   hm_ok "Optimize ${dbname} zakończony."
 }
 
+# Konta systemowe / panelowe — mysql create/grant/passwd/revoke odmawia.
+hm_mysql_user_protected() {
+  case "${1:-}" in
+    root|mysql|mysql.sys|mysql.session|mysql.infoschema|debian-sys-maint|cyberpanel|mariadb.sys|phpmyadmin)
+      return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# true gdy User istnieje (dowolny Host; opcjonalnie konkretny Host).
+hm_mysql_user_exists() {
+  local user="$1" host="${2:-}" cnt q
+  [[ -n "${user}" ]] || return 1
+  q="$(hm_sql_quote "${user}")"
+  if [[ -n "${host}" ]]; then
+    cnt="$(hm_mysql_exec -N -e "SELECT COUNT(*) FROM mysql.user WHERE User=${q} AND Host=$(hm_sql_quote "${host}");" 2>/dev/null || echo 0)"
+  else
+    cnt="$(hm_mysql_exec -N -e "SELECT COUNT(*) FROM mysql.user WHERE User=${q};" 2>/dev/null || echo 0)"
+  fi
+  [[ "${cnt}" =~ ^[0-9]+$ ]] || cnt=0
+  [[ "${cnt}" -gt 0 ]]
+}
+
 hm_mysql_create() {
   # Trzeci argument „quiet” albo HM_MYSQL_CREATE_QUIET=1:
   # bez potwierdzenia i bez wypisywania hasła. Hasło wraca w HM_MYSQL_CREATE_PASS.
   local dbname="$1"
   local dbuser="${2:-}"
   local mode="${3:-}"
-  local pass quiet=0
+  local pass quiet=0 db_created=0
   HM_MYSQL_CREATE_PASS=""
   [[ "${mode}" == "quiet" || "${HM_MYSQL_CREATE_QUIET:-0}" == "1" ]] && quiet=1
   hm_is_valid_db_name "${dbname}" || { hm_err "Nieprawidłowa nazwa bazy: ${dbname}"; return 1; }
@@ -746,6 +769,15 @@ hm_mysql_create() {
   # user MySQL — ta sama biała lista co nazwa DB
   if ! hm_is_valid_db_name "${dbuser}"; then
     hm_err "Nieprawidłowa nazwa użytkownika DB: ${dbuser}"
+    return 1
+  fi
+  # Preflight: chronione / istniejące konto — przed CREATE DATABASE (bez osieroconych baz)
+  if hm_mysql_user_protected "${dbuser}"; then
+    hm_err "Konto chronione: ${dbuser}"
+    return 1
+  fi
+  if hm_mysql_user_exists "${dbuser}"; then
+    hm_err "Użytkownik MySQL już istnieje: ${dbuser} — wybierz inną nazwę (bez CREATE DATABASE)."
     return 1
   fi
 
@@ -772,19 +804,27 @@ hm_mysql_create() {
     hm_err "CREATE DATABASE nieudany."
     return 1
   }
+  db_created=1
   sqlf="$(mktemp "${TMP_DIR:-/tmp}/hmtools-create-user.XXXXXX.sql")"
   chmod 600 "${sqlf}"
   printf 'CREATE USER %s@'\''localhost'\'' IDENTIFIED BY %s;\n' "${uq}" "${pq}" > "${sqlf}"
   if ! hm_mysql_exec < "${sqlf}"; then
     rm -f "${sqlf}"
-    hm_err "CREATE USER nieudany (baza ${dbname} już istnieje — usuń ręcznie jeśli trzeba)."
+    if [[ "${db_created}" -eq 1 ]]; then
+      hm_mysql_exec -e "DROP DATABASE IF EXISTS \`${dbname}\`;" 2>/dev/null || true
+      hm_err "CREATE USER nieudany — rollback DROP DATABASE ${dbname}."
+    else
+      hm_err "CREATE USER nieudany."
+    fi
     return 1
   fi
   rm -f "${sqlf}"
-  hm_mysql_exec -e "GRANT ALL PRIVILEGES ON \`${dbname}\`.* TO ${uq}@'localhost'; FLUSH PRIVILEGES;" || {
-    hm_err "GRANT nieudany."
+  if ! hm_mysql_exec -e "GRANT ALL PRIVILEGES ON \`${dbname}\`.* TO ${uq}@'localhost'; FLUSH PRIVILEGES;"; then
+    hm_mysql_exec -e "DROP USER IF EXISTS ${uq}@'localhost';" 2>/dev/null || true
+    hm_mysql_exec -e "DROP DATABASE IF EXISTS \`${dbname}\`;" 2>/dev/null || true
+    hm_err "GRANT nieudany — rollback DROP USER/DATABASE ${dbname}."
     return 1
-  }
+  fi
 
   HM_MYSQL_CREATE_PASS="${pass}"
   if [[ "${quiet}" -eq 1 ]]; then

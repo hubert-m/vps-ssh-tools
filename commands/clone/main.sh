@@ -437,14 +437,45 @@ hm_clone_src_php_version() {
   printf '%s' "${ver}"
 }
 
+# Vhost włączony (sites-available + enabled albo conf.d / OLS vhconf).
+hm_clone_target_vhost_ok() {
+  local dst="$1" conf en base
+  conf="$(hm_vhost_conf_path "${dst}" 2>/dev/null || true)"
+  [[ -n "${conf}" && -e "${conf}" ]] || return 1
+  if [[ "${conf}" == */sites-available/* ]]; then
+    base="$(basename "${conf}")"
+    en="$(dirname "${conf}")"
+    en="${en%/sites-available}/sites-enabled/${base}"
+    [[ -e "${en}" ]] || return 1
+  fi
+  return 0
+}
+
 hm_clone_ensure_target_site() {
   local src="$1" dst="$2" php_ver="${3:-}"
-  local ws runtime=""
+  local ws runtime="" need_create=1
   local -a args=()
   if hm_find_site_by_arg_exact "${dst}" >/dev/null 2>&1; then
-    hm_info "Cel ${dst} już istnieje — używam."
-    return 0
+    if hm_clone_target_vhost_ok "${dst}"; then
+      hm_info "Cel ${dst} już istnieje — używam."
+      return 0
+    fi
+    # HOME/manifest bez vhosta = przerwany site new/clone
+    hm_warn "Cel ${dst} istnieje, ale bez vhosta (niedokończony) — dokańczam."
+    if declare -F hm_tx_latest_open >/dev/null 2>&1 \
+      && [[ -n "$(hm_tx_latest_open "${dst}" 2>/dev/null || true)" ]] \
+      && declare -F cmd_site_new >/dev/null 2>&1; then
+      hm_info "Wznawiam site new ${dst} (--resume)…"
+      if cmd_site_new "${dst}" --resume --yes && hm_clone_target_vhost_ok "${dst}"; then
+        return 0
+      fi
+      hm_warn "Resume nie dokończył vhosta — ponawiam site new."
+    fi
+    need_create=1
+  else
+    need_create=1
   fi
+  [[ "${need_create}" -eq 1 ]] || return 0
   php_ver="$(hm_clone_src_php_version "${src}" "${php_ver}")"
   ws="$(hm_clone_src_webserver "${src}")"
   case "${ws}" in
@@ -455,7 +486,7 @@ hm_clone_ensure_target_site() {
       fi
       runtime="$(hm_clone_src_runtime "${src}")"
       [[ -n "${runtime}" ]] || runtime="php"
-      args=("${dst}" --runtime "${runtime}" --webserver "${ws}" --db none --yes)
+      args=("${dst}" --runtime "${runtime}" --webserver "${ws}" --db none --yes --adopt)
       if [[ -n "${php_ver}" ]]; then
         hm_info "Tworzę stronę docelową ${dst} (site new, ${ws}, ${runtime}, php ${php_ver})…"
         args+=(--php "${php_ver}")
@@ -482,6 +513,10 @@ hm_clone_ensure_target_site() {
       fi
       ;;
   esac
+  if ! hm_clone_target_vhost_ok "${dst}"; then
+    hm_err "Po utworzeniu ${dst} nadal brak vhosta — clone przerwany (rc≠0)."
+    return 1
+  fi
 }
 
 # --- clone core --------------------------------------------------------------
@@ -549,8 +584,13 @@ hm_clone_run() {
       dst_is_own_clone=1
     fi
     if [[ "${dst_is_own_clone}" -eq 0 && "${overwrite}" -ne 1 ]]; then
-      hm_err "Cel ${dst} już istnieje i nie jest klonem/stagingiem źródła ${src}."
-      hm_err "Odmowa rsync --delete (ochrona produkcji). Użyj --overwrite + potwierdzenie krytyczne."
+      if ! hm_clone_target_vhost_ok "${dst}"; then
+        hm_err "Cel ${dst} wygląda na niedokończony klon/site new (brak vhosta)."
+        hm_err "Użyj: clone ${src} ${dst} --overwrite  albo  webs delete ${dst} i ponów clone."
+      else
+        hm_err "Cel ${dst} już istnieje i nie jest klonem/stagingiem źródła ${src}."
+        hm_err "Odmowa rsync --delete (ochrona produkcji). Użyj --overwrite + potwierdzenie krytyczne."
+      fi
       return 1
     fi
   fi
@@ -648,6 +688,34 @@ hm_clone_run() {
     fi
     rm -f "${dumpf}"
 
+    # Zarejestruj bazę/usera w .{cel}.dbs (+ odśwież JSON) — webs delete musi je zobaczyć i DROP-nąć
+    if declare -F hm_site_manifest_record_db >/dev/null 2>&1; then
+      hm_site_manifest_record_db "${dst}" "mysql" "${new_db}" "${new_user}" "localhost" "3306" \
+        || hm_warn "Nie zapisano .dbs dla ${new_db} — webs delete może pominąć DROP."
+    fi
+    if declare -F hm_site_manifest_write >/dev/null 2>&1 \
+      && declare -F hm_site_manifest_path >/dev/null 2>&1; then
+      local _cman _cuser _crun _cweb _cenv
+      _cman="$(hm_site_manifest_path "${dst}" 2>/dev/null || true)"
+      _cuser=""
+      if [[ -n "${_cman}" && -f "${_cman}" ]] && declare -F hm_site_manifest_user >/dev/null 2>&1; then
+        _cuser="$(hm_site_manifest_user "${_cman}" 2>/dev/null || true)"
+      fi
+      [[ -n "${_cuser}" ]] || _cuser="${HM_SITE_USER:-}"
+      _crun="php"
+      if [[ -n "${_cman}" && -f "${_cman}" ]]; then
+        _crun="$(sed -n 's/.*"runtime":{"type":"\([^"]*\)".*/\1/p' "${_cman}" 2>/dev/null | head -1)"
+        [[ -n "${_crun}" ]] || _crun="php"
+        _cweb="$(sed -n 's/.*"webserver":"\([^"]*\)".*/\1/p' "${_cman}" 2>/dev/null | head -1)"
+      fi
+      _cweb="${_cweb:-${HM_SITE_WEBSERVER:-${WEBSERVER:-nginx}}}"
+      _cenv="$(hm_site_home "${dst}" 2>/dev/null || echo "/home/${dst}")/shared/.env"
+      if [[ -n "${_cuser}" ]]; then
+        hm_site_manifest_write "${dst}" "${_cuser}" "${_crun}" "${_cweb}" "${_cenv}" "www" \
+          || hm_warn "Nie odświeżono manifestu JSON dla ${dst}."
+      fi
+    fi
+
     hm_site_context_push "${dst}" || return 1
     local wpp
     wpp="$(hm_wp_find_path "${HM_SITE_DOCROOT}" 2>/dev/null || true)"
@@ -708,6 +776,11 @@ hm_clone_run() {
   hm_clone_registry_add "${HM_SITE_ROOT}" "${dst}" "noindex=${noindex};basic=${basic}"
   hm_site_context_pop
   hm_clone_write_marker "${dst_root}" "${src}"
+
+  if ! hm_clone_target_vhost_ok "${dst}"; then
+    hm_err "Klon ${src} → ${dst}: brak włączonego vhosta — nie oznaczam jako gotowy (rc≠0)."
+    return 1
+  fi
 
   hm_ok "Klon ${src} → ${dst} gotowy."
   if [[ "${db}" -eq 1 ]]; then

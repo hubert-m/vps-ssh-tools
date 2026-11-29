@@ -94,8 +94,16 @@ curl -fsSL https://raw.githubusercontent.com/hubert-m/vps-ssh-tools/develop/inst
 - Fix: restore-full `--system` — pre-restore `system-*.tar.gz` 0600 / katalog 0700; retencja; harden starych 0644; test-restore-full
 - Fix: site new apache — `a2enmod` proxy/proxy_fcgi/setenvif/headers przed walidacją; plan bez nginx-only server_tokens; test-vhost-templates
 - Fix: docker compose update — pomija kontenery `com.docker.compose.oneoff=True` (compose run) w health/digest/resolve; test-docker-ops
-
-## [v0.1.15]
+- Fix: restore-full `--system` — `BACKUP_PRE_SYSTEM_KEEP=0` bez tworzenia archiwum (jak pliki); bez mylącego „kopia →”; test-restore-full
+- Fix: backup restore — user z manifestu/`site_user` (nie root ze stat HOME); odmowa bez chown; preflight `gzip -t` dumpów przed plikami; discover: manifest przed stat; test-backup-restore-ownership
+- Fix/Sec: clone — po utworzeniu DB zapis `.{cel}.dbs` + odświeżenie manifestu (webs delete DROP stg_*); test-clone-staging
+- Fix: docker compose update — oneshot (exited 0) tylko bez `Config.Healthcheck`; z healthcheckiem → FAIL/rollback; test-docker-ops
+- Fix: cron monitor add — walidacja `--every`/`--grace`/`--user`; status: uszkodzony wpis → alert + continue (bez crash arytmetyki); test-cron-monitor
+- Fix/Sec: access ssh keys add — odrzucenie `\n`/`\r` + kotwica końca regexu; users `--key` ten sam filtr; test-access-keys
+- Fix: clone — niedokończony cel (brak vhosta) → resume/`site new --adopt` zamiast „używam”; sukces tylko z vhostem; test-clone-staging
+- Fix: site new — globalny `alloc.lock` (user+DB); ponowny unique pod lockiem; cichy userdel przy braku konta; test-site-wizard-base
+- Fix: backup restore apache — `hm_site_web_apache_ensure_modules` przed enable/validate (php-fpm/proxy); test-archive-restore-nginx
+- Fix: mysql create — preflight chronione/istniejące konto przed CREATE DATABASE; rollback DROP DATABASE/USER przy fail CREATE USER/GRANT; test-mysql-create-preflight
 
 - Fix: chrome clean — `SingletonLock` przez `-L` (wiszący symlink); test lock bez cmdline
 - Fix: site new W09 — walidacja `--image`/`--container-port`/`--out`; compose bez privileged/network_mode; build przez `runuser`

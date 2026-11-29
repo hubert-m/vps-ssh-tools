@@ -167,10 +167,17 @@ hm_docker_health_ok() {
       case "${st}" in
         running) ;;
         exited|dead)
-          # Jednorazowy serwis (migrate/init): ExitCode=0 + restart no|on-failure → pomiń
+          # Oneshot (migrate/init): ExitCode=0 + restart no|on-failure + BRAK healthchecka.
+          # Serwis z healthcheckiem, który padł z exit 0 (restart:no) = FAIL → rollback.
           exitc="$("${DOCKER_BIN}" inspect -f '{{.State.ExitCode}}' "${id}" 2>/dev/null || true)"
           pol="$("${DOCKER_BIN}" inspect -f '{{.HostConfig.RestartPolicy.Name}}' "${id}" 2>/dev/null || true)"
+          local hc_def=""
+          hc_def="$("${DOCKER_BIN}" inspect -f '{{if .Config.Healthcheck}}{{.Config.Healthcheck.Test}}{{end}}' "${id}" 2>/dev/null || true)"
+          [[ "${hc_def}" == "<no value>" || "${hc_def}" == "[]" ]] && hc_def=""
           [[ "${exitc}" =~ ^[0-9]+$ ]] || exitc=1
+          if [[ -n "${hc_def}" ]]; then
+            return 1
+          fi
           if [[ "${exitc}" -eq 0 && ( "${pol}" == "no" || "${pol}" == "" || "${pol}" == "on-failure" ) ]]; then
             continue
           fi
