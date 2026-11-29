@@ -337,12 +337,28 @@ else
 fi
 
 # --- ensure target: nginx → site new; OLS → site create ---
+# nginx: prawdziwe ścieżki sites-available/enabled (bez mocka hm_vhost_conf_path)
+NGINX_ROOT="${tmpdir}/nginx"
+mkdir -p "${NGINX_ROOT}/sites-available" "${NGINX_ROOT}/sites-enabled"
+hm_site_web_conf_path() {
+  local server="$1" domain="$2"
+  case "${server}" in
+    nginx) printf '%s/sites-available/%s.conf' "${NGINX_ROOT}" "${domain}" ;;
+    apache) printf '%s/apache2/sites-available/%s.conf' "${tmpdir}" "${domain}" ;;
+    ols) printf '%s/%s/vhconf.conf' "${FAKE_HOME}" "${domain}" ;;
+    *) return 1 ;;
+  esac
+}
 SITE_NEW_LOG="${tmpdir}/site-new.log"
 : > "${SITE_NEW_LOG}"
 cmd_site_new() {
+  local d="$1"
   printf 'site_new:%s\n' "$*" >> "${SITE_NEW_LOG}"
-  mkdir -p "${FAKE_HOME}/$1/public_html"
-  printf 'docRoot x\n' > "${FAKE_HOME}/$1/vhconf.conf"
+  mkdir -p "${FAKE_HOME}/${d}/public_html"
+  printf 'docRoot x\n' > "${FAKE_HOME}/${d}/vhconf.conf"
+  mkdir -p "${NGINX_ROOT}/sites-available" "${NGINX_ROOT}/sites-enabled"
+  printf 'server_name %s;\n' "${d}" > "${NGINX_ROOT}/sites-available/${d}.conf"
+  ln -sfn "../sites-available/${d}.conf" "${NGINX_ROOT}/sites-enabled/${d}.conf"
   return 0
 }
 cmd_site_create() {
@@ -361,18 +377,36 @@ hm_site_manifest_path() { printf '%s' "${tmpdir}/manifests/$1.json"; }
 mkdir -p "${tmpdir}/manifests"
 printf '{"webserver":"nginx","runtime":{"type":"php","version":"8.3"}}' > "${tmpdir}/manifests/blog.test.json"
 export WEBSERVER=nginx
-# HOME bez vhosta → dokończenie (nie „używam”)
+# HOME bez vhosta nginx → dokończenie (nie „używam”); hm_vhost_conf_path OLS mock nie wystarczy
 mkdir -p "${FAKE_HOME}/half.blog.test/public_html"
 rm -f "${FAKE_HOME}/half.blog.test/vhconf.conf"
+rm -f "${NGINX_ROOT}/sites-available/half.blog.test.conf" "${NGINX_ROOT}/sites-enabled/half.blog.test.conf"
 : > "${SITE_NEW_LOG}"
 if hm_clone_ensure_target_site blog.test half.blog.test 8.3 >/dev/null 2>&1 \
   && grep -q 'site_new:half.blog.test' "${SITE_NEW_LOG}" \
   && grep -q -- '--adopt' "${SITE_NEW_LOG}" \
-  && [[ -f "${FAKE_HOME}/half.blog.test/vhconf.conf" ]]; then
+  && [[ -e "${NGINX_ROOT}/sites-enabled/half.blog.test.conf" ]] \
+  && hm_clone_target_vhost_ok half.blog.test nginx; then
   echo "OK   ensure-incomplete-repairs-vhost"
 else
   echo "FAIL ensure-incomplete-repairs-vhost"
   cat "${SITE_NEW_LOG}" >&2 || true
+  fail=1
+fi
+# sam plik available bez enabled → vhost_ok=false (nginx)
+printf 'server_name half2;\n' > "${NGINX_ROOT}/sites-available/half2.blog.test.conf"
+rm -f "${NGINX_ROOT}/sites-enabled/half2.blog.test.conf"
+if hm_clone_target_vhost_ok half2.blog.test nginx; then
+  echo "FAIL vhost-ok-requires-enabled"
+  fail=1
+else
+  echo "OK   vhost-ok-requires-enabled"
+fi
+ln -sfn "../sites-available/half2.blog.test.conf" "${NGINX_ROOT}/sites-enabled/half2.blog.test.conf"
+if hm_clone_target_vhost_ok half2.blog.test nginx; then
+  echo "OK   vhost-ok-nginx-enabled"
+else
+  echo "FAIL vhost-ok-nginx-enabled"
   fail=1
 fi
 : > "${SITE_NEW_LOG}"

@@ -8,13 +8,13 @@ hm_cron_name_ok() {
   [[ "${1:-}" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]]
 }
 
-# Spec czasu: 1h / 15m / 30s / 3600 — tylko cyfry + opcjonalny sufiks. Zwraca sekundy lub 1.
+# Spec czasu: 1h / 15m / 30s / 3600 — 1–7 cyfr + opcjonalny sufiks (bez overflow bash $(( ))).
 hm_cron_spec_ok() {
-  [[ "${1:-}" =~ ^[1-9][0-9]*[smh]?$ ]]
+  [[ "${1:-}" =~ ^[1-9][0-9]{0,6}[smh]?$ ]]
 }
 
 hm_cron_seconds() {
-  local spec="$1" n unit=""
+  local spec="$1" n unit="" sec
   hm_cron_spec_ok "${spec}" || return 1
   case "${spec}" in
     *h) n="${spec%h}"; unit=h ;;
@@ -22,12 +22,15 @@ hm_cron_seconds() {
     *s) n="${spec%s}"; unit=s ;;
     *) n="${spec}"; unit=s ;;
   esac
-  [[ "${n}" =~ ^[1-9][0-9]*$ ]] || return 1
+  [[ "${n}" =~ ^[1-9][0-9]{0,6}$ ]] || return 1
   case "${unit}" in
-    h) printf '%s\n' "$(( n * 3600 ))" ;;
-    m) printf '%s\n' "$(( n * 60 ))" ;;
-    *) printf '%s\n' "${n}" ;;
+    h) sec=$(( n * 3600 )) ;;
+    m) sec=$(( n * 60 )) ;;
+    *) sec="${n}" ;;
   esac
+  # overflow → ujemne / 0 w signed 64-bit
+  [[ "${sec}" =~ ^[1-9][0-9]*$ ]] || return 1
+  printf '%s\n' "${sec}"
 }
 
 hm_cron_redact_line() {
@@ -276,11 +279,26 @@ hm_cron_monitor_add() {
     hm_err "--grace musi być np. 15m / 60s (liczba ≥ 1)."
     return 1
   fi
-  sec_e="$(hm_cron_seconds "${every}")" || return 1
-  sec_g="$(hm_cron_seconds "${grace}")" || return 1
+  sec_e="$(hm_cron_seconds "${every}")" || {
+    hm_err "--every nieprawidłowe lub zbyt duże: ${every}"
+    return 1
+  }
+  sec_g="$(hm_cron_seconds "${grace}")" || {
+    hm_err "--grace nieprawidłowe lub zbyt duże: ${grace}"
+    return 1
+  }
   # rozsądne minimum: every ≥ 60 s (unikaj alert-storm przy 0m)
   if [[ "${sec_e}" -lt 60 ]]; then
     hm_err "--every zbyt krótkie (${sec_e}s) — minimum 60s."
+    return 1
+  fi
+  # górne limity: every ≤ 30d, grace ≤ 7d (status: every+grace bez overflow)
+  if [[ "${sec_e}" -gt 2592000 ]]; then
+    hm_err "--every zbyt duże (${sec_e}s) — maksimum 30d (2592000s)."
+    return 1
+  fi
+  if [[ "${sec_g}" -gt 604800 ]]; then
+    hm_err "--grace zbyt duże (${sec_g}s) — maksimum 7d (604800s)."
     return 1
   fi
   if [[ -n "${user}" ]]; then

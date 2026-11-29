@@ -104,6 +104,9 @@ curl -fsSL https://raw.githubusercontent.com/hubert-m/vps-ssh-tools/develop/inst
 - Fix: site new — globalny `alloc.lock` (user+DB); ponowny unique pod lockiem; cichy userdel przy braku konta; test-site-wizard-base
 - Fix: backup restore apache — `hm_site_web_apache_ensure_modules` przed enable/validate (php-fpm/proxy); test-archive-restore-nginx
 - Fix: mysql create — preflight chronione/istniejące konto przed CREATE DATABASE; rollback DROP DATABASE/USER przy fail CREATE USER/GRANT; test-mysql-create-preflight
+- Fix: clone — `hm_clone_target_vhost_ok` przez `hm_site_web_conf_path` (nginx/apache + sites-enabled), nie tylko OLS `hm_vhost_conf_path`; test-clone-staging
+- Fix: users — fallback regex w `hm_users_filter_valid_keys` jak access (pełne typy ssh-ed25519/…, nie `ssh-[[:space:]]+`); test-users-sudo
+- Fix: cron monitor add — max 7 cyfr w `--every`/`--grace`; limity 30d/7d; bez overflow/ujemnych sekund; test-cron-monitor
 
 - Fix: chrome clean — `SingletonLock` przez `-L` (wiszący symlink); test lock bez cmdline
 - Fix: site new W09 — walidacja `--image`/`--container-port`/`--out`; compose bez privileged/network_mode; build przez `runuser`

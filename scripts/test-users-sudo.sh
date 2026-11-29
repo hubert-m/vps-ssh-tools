@@ -101,6 +101,18 @@ grep -q 'command=' "${filtered}" && bad filter-drop-opts || ok filter-drop-opts
 grep -q 'bogus' "${filtered}" && bad filter-drop-bogus || ok filter-drop-bogus
 rm -f "${raw}" "${filtered}"
 
+# fallback regex: prawdziwy ed25519 (bez access) + odrzut \n w linii
+nlkey="${root}/nl.pub"
+# shellcheck disable=SC2059
+printf 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKeyDataHere000000000000000000000000 ok@nl\nssh-ed25519 AAAA\ninjected\n' > "${nlkey}"
+raw="$(mktemp)"; filtered="$(mktemp)"
+hm_users_fetch_key "${nlkey}" "${raw}"
+hm_users_filter_valid_keys "${raw}" "${filtered}"
+grep -q 'ok@nl' "${filtered}" && ok filter-fallback-ed25519 || bad filter-fallback-ed25519
+# druga „linia” z pliku to osobny read — wstrzyknięty tekst bez typu odpada
+grep -q 'injected' "${filtered}" && bad filter-drop-injected || ok filter-drop-injected
+rm -f "${raw}" "${filtered}"
+
 # zły klucz → brak konta (rollback / pre-check)
 if cmd_users_add badkey --key "${root}/missing.pub" 2>/dev/null; then
   bad badkey-fail

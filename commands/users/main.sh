@@ -251,7 +251,9 @@ hm_users_fetch_key() {
 
 # Filtruje tmp → tylko linie, które ssh-keygen -l -f akceptuje (albo regex w teście).
 hm_users_filter_valid_keys() {
-  local src="$1" dest="$2" line n=0 ftmp
+  local src="$1" dest="$2" line n=0 ftmp _kre
+  # Ten sam katalog typów co hm_access_is_valid_ssh_key_line (nie „ssh-” + spacja)
+  _kre='^[[:space:]]*(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)[[:space:]]+[A-Za-z0-9+/=]+([[:space:]]+[^[:cntrl:]]*)?$'
   : > "${dest}"
   while IFS= read -r line || [[ -n "${line}" ]]; do
     [[ -z "${line}" || "${line}" == \#* ]] && continue
@@ -260,7 +262,7 @@ hm_users_filter_valid_keys() {
       hm_access_is_valid_ssh_key_line "${line}" || continue
     else
       [[ "${line}" == *$'\n'* || "${line}" == *$'\r'* ]] && continue
-      [[ "${line}" =~ ^[[:space:]]*(ssh-|ecdsa-|sk-)[[:space:]]+[A-Za-z0-9+/=]+([[:space:]]+[^[:cntrl:]]*)?$ ]] || continue
+      [[ "${line}" =~ ${_kre} ]] || continue
     fi
     if [[ "${HMTOOLS_TEST:-}" == "1" ]]; then
       printf '%s\n' "${line}" >> "${dest}"

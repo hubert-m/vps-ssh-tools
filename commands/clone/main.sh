@@ -378,7 +378,7 @@ hm_clone_wp_search_replace() {
 # --- ensure target site ------------------------------------------------------
 
 hm_clone_src_webserver() {
-  local src="$1" path web=""
+  local src="$1" path="" web=""
   if declare -F hm_site_manifest_path >/dev/null 2>&1; then
     path="$(hm_site_manifest_path "${src}" 2>/dev/null || true)"
   fi
@@ -391,7 +391,7 @@ hm_clone_src_webserver() {
 }
 
 hm_clone_src_runtime() {
-  local src="$1" path rt=""
+  local src="$1" path="" rt=""
   if declare -F hm_site_manifest_path >/dev/null 2>&1; then
     path="$(hm_site_manifest_path "${src}" 2>/dev/null || true)"
   fi
@@ -437,11 +437,48 @@ hm_clone_src_php_version() {
   printf '%s' "${ver}"
 }
 
-# Vhost włączony (sites-available + enabled albo conf.d / OLS vhconf).
+# Vhost włączony: nginx/apache przez hm_site_web_conf_path (+ sites-enabled);
+# OLS przez hm_site_web_conf_path / hm_vhost_conf_path (vhconf).
+# Opcjonalnie $2 = webserver (nginx|apache|ols); inaczej manifest celu / WEBSERVER.
 hm_clone_target_vhost_ok() {
-  local dst="$1" conf en base
-  conf="$(hm_vhost_conf_path "${dst}" 2>/dev/null || true)"
+  local dst="$1" web="${2:-}" conf="" en base try
+  case "${web}" in
+    apache2|httpd) web="apache" ;;
+  esac
+  if [[ -z "${web}" ]] && declare -F hm_clone_src_webserver >/dev/null 2>&1; then
+    web="$(hm_clone_src_webserver "${dst}" 2>/dev/null || true)"
+  fi
+  case "${web}" in
+    apache2|httpd) web="apache" ;;
+  esac
+  [[ -n "${web}" ]] || web="${HM_SITE_WEBSERVER:-${WEBSERVER:-}}"
+  case "${web}" in
+    apache2|httpd) web="apache" ;;
+  esac
+
+  if [[ -n "${web}" ]] && declare -F hm_site_web_conf_path >/dev/null 2>&1; then
+    conf="$(hm_site_web_conf_path "${web}" "${dst}" 2>/dev/null || true)"
+    [[ -n "${conf}" && -e "${conf}" ]] || conf=""
+  fi
+  if [[ -z "${conf}" ]]; then
+    for try in nginx apache ols; do
+      [[ -n "${web}" && "${try}" == "${web}" ]] && continue
+      if declare -F hm_site_web_conf_path >/dev/null 2>&1; then
+        conf="$(hm_site_web_conf_path "${try}" "${dst}" 2>/dev/null || true)"
+        if [[ -n "${conf}" && -e "${conf}" ]]; then
+          web="${try}"
+          break
+        fi
+      fi
+      conf=""
+    done
+  fi
+  if [[ -z "${conf}" ]] && declare -F hm_vhost_conf_path >/dev/null 2>&1; then
+    conf="$(hm_vhost_conf_path "${dst}" 2>/dev/null || true)"
+  fi
   [[ -n "${conf}" && -e "${conf}" ]] || return 1
+
+  # Debian sites-available wymaga enabled; conf.d / OLS vhconf — sam plik wystarczy
   if [[ "${conf}" == */sites-available/* ]]; then
     base="$(basename "${conf}")"
     en="$(dirname "${conf}")"
@@ -455,8 +492,12 @@ hm_clone_ensure_target_site() {
   local src="$1" dst="$2" php_ver="${3:-}"
   local ws runtime="" need_create=1
   local -a args=()
+  ws="$(hm_clone_src_webserver "${src}")"
+  case "${ws}" in
+    apache2|httpd) ws="apache" ;;
+  esac
   if hm_find_site_by_arg_exact "${dst}" >/dev/null 2>&1; then
-    if hm_clone_target_vhost_ok "${dst}"; then
+    if hm_clone_target_vhost_ok "${dst}" "${ws}"; then
       hm_info "Cel ${dst} już istnieje — używam."
       return 0
     fi
@@ -466,7 +507,7 @@ hm_clone_ensure_target_site() {
       && [[ -n "$(hm_tx_latest_open "${dst}" 2>/dev/null || true)" ]] \
       && declare -F cmd_site_new >/dev/null 2>&1; then
       hm_info "Wznawiam site new ${dst} (--resume)…"
-      if cmd_site_new "${dst}" --resume --yes && hm_clone_target_vhost_ok "${dst}"; then
+      if cmd_site_new "${dst}" --resume --yes && hm_clone_target_vhost_ok "${dst}" "${ws}"; then
         return 0
       fi
       hm_warn "Resume nie dokończył vhosta — ponawiam site new."
@@ -477,7 +518,10 @@ hm_clone_ensure_target_site() {
   fi
   [[ "${need_create}" -eq 1 ]] || return 0
   php_ver="$(hm_clone_src_php_version "${src}" "${php_ver}")"
-  ws="$(hm_clone_src_webserver "${src}")"
+  [[ -n "${ws}" ]] || ws="$(hm_clone_src_webserver "${src}")"
+  case "${ws}" in
+    apache2|httpd) ws="apache" ;;
+  esac
   case "${ws}" in
     nginx|apache)
       if ! declare -F cmd_site_new >/dev/null 2>&1; then
@@ -513,7 +557,7 @@ hm_clone_ensure_target_site() {
       fi
       ;;
   esac
-  if ! hm_clone_target_vhost_ok "${dst}"; then
+  if ! hm_clone_target_vhost_ok "${dst}" "${ws}"; then
     hm_err "Po utworzeniu ${dst} nadal brak vhosta — clone przerwany (rc≠0)."
     return 1
   fi
@@ -777,7 +821,7 @@ hm_clone_run() {
   hm_site_context_pop
   hm_clone_write_marker "${dst_root}" "${src}"
 
-  if ! hm_clone_target_vhost_ok "${dst}"; then
+  if ! hm_clone_target_vhost_ok "${dst}" "$(hm_clone_src_webserver "${src}" 2>/dev/null || true)"; then
     hm_err "Klon ${src} → ${dst}: brak włączonego vhosta — nie oznaczam jako gotowy (rc≠0)."
     return 1
   fi

@@ -152,6 +152,13 @@ trp="$(trap -p RETURN || true)"
 if cmd_cron monitor add badspec --every 'x; id' >/dev/null 2>&1; then bad every-reject-shell; else ok every-reject-shell; fi
 if cmd_cron monitor add zero --every 0m >/dev/null 2>&1; then bad every-reject-zero; else ok every-reject-zero; fi
 if cmd_cron monitor add short --every 30s >/dev/null 2>&1; then bad every-reject-short; else ok every-reject-short; fi
+# overflow / zbyt duże — bez ujemnych sekund w komunikacie
+if cmd_cron monitor add huge --every 9223372036854775807 >/dev/null 2>&1; then bad every-reject-intmax; else ok every-reject-intmax; fi
+if cmd_cron monitor add hugeh --every 99999999999999999999h >/dev/null 2>&1; then bad every-reject-huge-h; else ok every-reject-huge-h; fi
+if cmd_cron monitor add over30d --every 31d >/dev/null 2>&1; then bad every-reject-bad-suffix; else ok every-reject-bad-suffix; fi
+if cmd_cron monitor add over30d --every 2592001 >/dev/null 2>&1; then bad every-reject-over-30d; else ok every-reject-over-30d; fi
+if cmd_cron monitor add overgrace --every 1h --grace 604801 >/dev/null 2>&1; then bad grace-reject-over-7d; else ok grace-reject-over-7d; fi
+if cmd_cron monitor add ok30d --every 2592000 --grace 604800 >/dev/null 2>&1; then ok every-accept-30d; else bad every-accept-30d; fi
 mkdir -p "${HM_CRON_MON}/broken"
 printf 'x; id\n' > "${HM_CRON_MON}/broken/every"
 printf '900\n' > "${HM_CRON_MON}/broken/grace"
