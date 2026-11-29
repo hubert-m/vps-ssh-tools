@@ -27,6 +27,8 @@ hm_docker_compose_resolve() {
   hm_docker_require || return 1
   while IFS= read -r id; do
     [[ -n "${id}" ]] || continue
+    # compose run (oneoff) — nie używaj do resolve katalogu stacka
+    hm_docker_compose_is_oneoff "${id}" && continue
     project="$("${DOCKER_BIN}" inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "${id}" 2>/dev/null || true)"
     [[ "${project}" == "${stack}" ]] || continue
     wd="$("${DOCKER_BIN}" inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "${id}" 2>/dev/null || true)"
@@ -84,6 +86,14 @@ hm_docker_compose_exec() {
   return 1
 }
 
+# Kontener z „docker compose run” (etykieta oneoff=True) — nie część stacka.
+hm_docker_compose_is_oneoff() {
+  local id="$1" v
+  [[ -n "${id}" ]] || return 1
+  v="$("${DOCKER_BIN}" inspect -f '{{index .Config.Labels "com.docker.compose.oneoff"}}' "${id}" 2>/dev/null || true)"
+  [[ "${v}" == "True" || "${v}" == "true" ]]
+}
+
 hm_docker_save_digests() {
   # Format linii: tag imageID [repoDigest]
   # imageID = .Image kontenera (lokalny sha256) — do docker tag przy rollbacku
@@ -93,6 +103,7 @@ hm_docker_save_digests() {
   chmod 0600 "${out}" || true
   while IFS= read -r id; do
     [[ -n "${id}" ]] || continue
+    hm_docker_compose_is_oneoff "${id}" && continue
     img="$("${DOCKER_BIN}" inspect -f '{{.Config.Image}}' "${id}" 2>/dev/null || true)"
     iid="$("${DOCKER_BIN}" inspect -f '{{.Image}}' "${id}" 2>/dev/null || true)"
     [[ -n "${img}" && -n "${iid}" && "${iid}" != "<no value>" ]] || continue
@@ -142,6 +153,8 @@ hm_docker_health_ok() {
     all_ok=1
     while IFS= read -r id; do
       [[ -n "${id}" ]] || continue
+      # „docker compose run” (oneoff) — poza stackiem; nie blokuj update
+      hm_docker_compose_is_oneoff "${id}" && continue
       st="$("${DOCKER_BIN}" inspect -f '{{.State.Status}}' "${id}" 2>/dev/null || true)"
       rest="$("${DOCKER_BIN}" inspect -f '{{.State.Restarting}}' "${id}" 2>/dev/null || true)"
       rstcnt="$("${DOCKER_BIN}" inspect -f '{{.RestartCount}}' "${id}" 2>/dev/null || true)"

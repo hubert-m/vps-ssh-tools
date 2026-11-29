@@ -295,6 +295,39 @@ else
   bad "apache-enabled"
   ls -la "${ap_en}" >&2 || true
 fi
+# apache php-fpm: a2enmod proxy_fcgi (świeży Debian/Ubuntu)
+A2ENMOD_LOG="${root}/a2enmod.log"
+: > "${A2ENMOD_LOG}"
+a2enmod() { printf 'a2enmod %s\n' "$*" >> "${A2ENMOD_LOG}"; return 0; }
+export -f a2enmod
+hm_have_cmd() {
+  case "$1" in
+    a2enmod) return 0 ;;
+    *) command -v "$1" >/dev/null 2>&1 ;;
+  esac
+}
+ap_php_dest="${ap_avail}/php.example.pl.conf"
+rm -f "${ap_php_dest}" "${ap_en}/php.example.pl.conf"
+export HM_SITE_WEB_SOCK="/run/php/php8.3-fpm.sock"
+export HM_SITE_WEB_ROOT="/home/php.example/public_html"
+export HM_SITE_WEB_DOMAIN="php.example.pl"
+export HM_SITE_WEB_LOGDIR="/home/php.example/logs"
+body="$(hm_site_web_render apache php-fpm)"
+if hm_site_web_apply_file apache php-fpm "${ap_php_dest}" "${body}" >/dev/null 2>&1 \
+  && grep -q 'proxy_fcgi' "${A2ENMOD_LOG}" \
+  && grep -q 'headers' "${A2ENMOD_LOG}"; then
+  ok "apache-a2enmod-proxy-fcgi"
+else
+  bad "apache-a2enmod-proxy-fcgi"
+  cat "${A2ENMOD_LOG}" >&2 || true
+fi
+# przywróć mock z początku pliku (apache2 „w PATH”)
+hm_have_cmd() {
+  case "$1" in
+    nginx|apache2|apachectl) return 0 ;;
+    *) command -v "$1" >/dev/null 2>&1 ;;
+  esac
+}
 # offer_install: apache2 w PATH ⇒ bez hm_pkg_install
 : > "${HM_SITE_WEB_LOG}"
 hm_os_apache_pkg() { printf 'apache2'; }

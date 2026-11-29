@@ -91,6 +91,9 @@ curl -fsSL https://raw.githubusercontent.com/hubert-m/vps-ssh-tools/develop/inst
 - Fix: site --child-of / clone staging — `hm_site_manifest_user` (top-level, nie DB); odmowa gdy user nie istnieje; test-site-wizard-base
 - Fix: restore CP — `--skip-disable-keys` + filtr ALTER KEYS; escape `\'` w strip/remap; sprzątanie sierot placeholder; test-restore-cp-ssl
 - Fix: docker compose update — oneshot `exited 0` + restart no/on-failure nie psuje health; test-docker-ops
+- Fix: restore-full `--system` — pre-restore `system-*.tar.gz` 0600 / katalog 0700; retencja; harden starych 0644; test-restore-full
+- Fix: site new apache — `a2enmod` proxy/proxy_fcgi/setenvif/headers przed walidacją; plan bez nginx-only server_tokens; test-vhost-templates
+- Fix: docker compose update — pomija kontenery `com.docker.compose.oneoff=True` (compose run) w health/digest/resolve; test-docker-ops
 
 ## [v0.1.15]
 

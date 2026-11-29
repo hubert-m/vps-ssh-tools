@@ -2659,6 +2659,33 @@ hm_backup_restore() {
   return "${rc}"
 }
 
+# Retencja system-*.tar.gz w pre_dir (jak BACKUP_PRE_RESTORE_KEEP).
+hm_backup_prune_pre_system_arcs() {
+  local pre_dir="${1:-}" keep i
+  local -a arcs=()
+  [[ -n "${pre_dir}" && -d "${pre_dir}" ]] || return 0
+  keep="${HM_BACKUP_PRE_SYSTEM_KEEP:-${BACKUP_PRE_SYSTEM_KEEP:-${HM_BACKUP_PRE_RESTORE_KEEP:-${BACKUP_PRE_RESTORE_KEEP:-1}}}}"
+  [[ "${keep}" =~ ^[0-9]+$ ]] || keep=1
+  shopt -s nullglob
+  arcs=( "${pre_dir}"/system-*.tar.gz )
+  shopt -u nullglob
+  # Utrwal 0600 na istniejących (naprawa po starym 0644)
+  for i in "${arcs[@]+"${arcs[@]}"}"; do
+    chmod 0600 -- "${i}" 2>/dev/null || true
+  done
+  if [[ "${keep}" -eq 0 ]]; then
+    for i in "${arcs[@]+"${arcs[@]}"}"; do
+      rm -f -- "${i}" 2>/dev/null || true
+    done
+    return 0
+  fi
+  if [[ "${#arcs[@]}" -gt "${keep}" ]]; then
+    for ((i = 0; i < ${#arcs[@]} - keep; i++)); do
+      rm -f -- "${arcs[i]}" 2>/dev/null || true
+    done
+  fi
+}
+
 # Zastosuj rozpakowany system-configs ze stagingu do dest (/).
 # NIE pakuj "." — mktemp -d ma 0700 i tar przeniósłby ten tryb na / (awaria całego VPS).
 # $1=sys_stage $2=dest (domyślnie /)
@@ -2702,19 +2729,27 @@ hm_backup_apply_system_stage() {
     fi
   done < <(cd "${sys_stage}" && find . -mindepth 1 \( -type f -o -type l \) -print0)
   if [[ -s "${listf}" ]]; then
-    if ! mkdir -p -- "${pre_dir}" 2>/dev/null; then
+    # Katalog 0700 + plik 0600 (sudoers/manifesty/klucze — nie dla usera serwisu)
+    if ! ( umask 077; mkdir -p -- "${pre_dir}" ); then
       hm_err "Nie można utworzyć ${pre_dir} — ${dest} nietknięty."
       rm -f -- "${listf}"
       return 1
     fi
+    chmod 0700 -- "${pre_dir}" 2>/dev/null || true
+    hm_backup_prune_pre_system_arcs "${pre_dir}"
     stamp="$(date +%Y%m%d-%H%M%S)"
     pre_arc="${pre_dir}/system-${stamp}.tar.gz"
-    if ! tar --no-recursion -C "${dest}" -czf "${pre_arc}" --files-from="${listf}"; then
+    if ! (
+      umask 077
+      tar --no-recursion -C "${dest}" -czf "${pre_arc}" --files-from="${listf}"
+    ); then
       hm_err "Nie udało się zapisać pre-restore system (${pre_arc}) — ${dest} nietknięty."
       rm -f -- "${pre_arc}" "${listf}"
       return 1
     fi
-    hm_info "Kopia pre-restore system → ${pre_arc}"
+    chmod 0600 -- "${pre_arc}" 2>/dev/null || true
+    hm_backup_prune_pre_system_arcs "${pre_dir}"
+    hm_info "Kopia pre-restore system → ${pre_arc} (0600)"
   fi
   rm -f -- "${listf}"
   # Tylko top-level (etc, var, …); --no-overwrite-dir nie zmienia trybu istniejących katalogów (/)

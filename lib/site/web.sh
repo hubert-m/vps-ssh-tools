@@ -445,6 +445,24 @@ hm_site_web_nginx_enable() {
   printf '%s\n' "${link}"
 }
 
+# Debian/Ubuntu: a2enmod przed walidacją (świeży apache2 bez proxy_fcgi → ProxyPassMatch AH00526).
+# RHEL httpd: moduły zwykle w conf.modules.d — a2enmod nie istnieje → no-op.
+hm_site_web_apache_ensure_modules() {
+  local kind="${1:-}"
+  hm_have_cmd a2enmod || return 0
+  # Header always set — wszystkie szablony apache
+  a2enmod -q headers >/dev/null 2>&1 || true
+  case "${kind}" in
+    php-fpm)
+      a2enmod -q proxy proxy_fcgi setenvif >/dev/null 2>&1 || true
+      ;;
+    proxy)
+      a2enmod -q proxy proxy_http >/dev/null 2>&1 || true
+      ;;
+  esac
+  return 0
+}
+
 # Debian/Ubuntu apache2: a2ensite albo symlink sites-enabled (jak nginx).
 # RHEL httpd (conf.d) — nic; dest nie jest w sites-available.
 hm_site_web_apache_enable() {
@@ -505,6 +523,7 @@ hm_site_web_apply_file() {
   if [[ "${server}" == "nginx" ]]; then
     link="$(hm_site_web_nginx_enable "${domain}" "${dest}")" || return 1
   elif [[ "${server}" == "apache" || "${server}" == "apache2" ]]; then
+    hm_site_web_apache_ensure_modules "${kind}" || true
     link="$(hm_site_web_apache_enable "${domain}" "${dest}")" || return 1
   fi
   if ! hm_site_web_validate "${server}"; then
@@ -601,7 +620,10 @@ hm_site_web_offer_install() {
       [[ -n "${pkg}" ]] || pkg="apache2"
       ;;
   esac
-  local -a steps=("Instalacja pakietu ${pkg}" "Bazowa konfiguracja: server_tokens off, default_server 444")
+  local -a steps=("Instalacja pakietu ${pkg}")
+  if [[ "${server}" == "nginx" ]]; then
+    steps+=("Bazowa konfiguracja: server_tokens off, default_server 444")
+  fi
   if [[ "${yes}" -eq 1 ]]; then
     hm_confirm_plan "Serwer www — ${server}" "" --yes "${steps[@]}" || return 1
   else

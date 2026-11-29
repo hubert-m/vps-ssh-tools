@@ -165,8 +165,72 @@ if [[ -f "${pre_arc}" ]]; then
   else
     fail "(d) pre-restore system ma zły zakres: ${listing}"
   fi
+  # 0600 / katalog 0700 — user serwisu nie czyta sudoers/manifestów
+  # (na MSYS/Windows chmod nie zmienia trybu — wtedy weryfikujemy kod)
+  pre_mode="$(stat -c '%a' "${pre_arc}" 2>/dev/null || echo '?')"
+  dir_mode="$(stat -c '%a' "${HM_BACKUP_PRE_SYSTEM_DIR}" 2>/dev/null || echo '?')"
+  probe="${HM_BACKUP_PRE_SYSTEM_DIR}/.perm-probe"
+  : > "${probe}"
+  chmod 0600 "${probe}" 2>/dev/null || true
+  probe_mode="$(stat -c '%a' "${probe}" 2>/dev/null || echo '?')"
+  rm -f "${probe}"
+  if [[ "${probe_mode}" == "600" ]]; then
+    if [[ "${pre_mode}" == "600" && "${dir_mode}" == "700" ]]; then
+      pass "(d) pre-restore system 0600 / katalog 0700"
+    else
+      fail "(d) perms pre=${pre_mode} dir=${dir_mode} (oczekiwano 600/700)"
+    fi
+  else
+    if declare -f hm_backup_apply_system_stage | grep -q 'umask 077' \
+      && declare -f hm_backup_apply_system_stage | grep -q 'chmod 0700' \
+      && declare -f hm_backup_apply_system_stage | grep -q 'chmod 0600'; then
+      pass "(d) pre-restore system 0600/0700 (kod; FS bez chmod)"
+    else
+      fail "(d) brak umask/chmod w apply_system_stage"
+    fi
+  fi
 else
   fail "(d) brak pre-restore system-*.tar.gz"
+fi
+# retencja system-* (keep=1) + harden w prune
+export HM_BACKUP_PRE_RESTORE_KEEP=1 BACKUP_PRE_RESTORE_KEEP=1
+harden_dir="${TMP}/pre-harden"
+mkdir -p "${harden_dir}"
+printf 'x' > "${harden_dir}/system-20260101-000001.tar.gz"
+chmod 0644 "${harden_dir}/system-20260101-000001.tar.gz" 2>/dev/null || true
+hm_backup_prune_pre_system_arcs "${harden_dir}"
+old_mode="$(stat -c '%a' "${harden_dir}/system-20260101-000001.tar.gz" 2>/dev/null || echo missing)"
+: > "${harden_dir}/.perm-probe"
+chmod 0600 "${harden_dir}/.perm-probe" 2>/dev/null || true
+probe_h="$(stat -c '%a' "${harden_dir}/.perm-probe" 2>/dev/null || echo '?')"
+rm -f "${harden_dir}/.perm-probe"
+if [[ "${probe_h}" == "600" ]]; then
+  if [[ "${old_mode}" == "600" ]]; then
+    pass "(d) istniejący system-*.tar.gz → 0600"
+  else
+    fail "(d) harden 0644→0600: ${old_mode}"
+  fi
+else
+  if declare -f hm_backup_prune_pre_system_arcs | grep -q 'chmod 0600'; then
+    pass "(d) istniejący system-*.tar.gz → 0600 (kod; FS bez chmod)"
+  else
+    fail "(d) brak chmod w prune_pre_system"
+  fi
+fi
+# drugi apply + keep=1 ⇒ stare stampy wycinane
+sleep 1
+printf 'OLD2\n' > "${FAKE_ROOT}/etc/ssh_config_hmtest"
+# dodaj stary stamp przed apply
+printf 'old' > "${HM_BACKUP_PRE_SYSTEM_DIR}/system-20260101-000001.tar.gz"
+if hm_backup_apply_system_stage "${stage}" "${FAKE_ROOT}" >/dev/null 2>&1; then
+  n_sys2="$(find "${HM_BACKUP_PRE_SYSTEM_DIR}" -maxdepth 1 -name 'system-*.tar.gz' 2>/dev/null | wc -l | tr -d ' ')"
+  if [[ "${n_sys2}" -eq 1 ]] && [[ ! -f "${HM_BACKUP_PRE_SYSTEM_DIR}/system-20260101-000001.tar.gz" ]]; then
+    pass "(d) retencja system-* keep=1"
+  else
+    fail "(d) retencja system-*: n=${n_sys2} files=$(ls "${HM_BACKUP_PRE_SYSTEM_DIR}"/system-*.tar.gz 2>/dev/null | xargs -n1 basename | tr '\n' ' ')"
+  fi
+else
+  fail "(d) drugi apply system rc"
 fi
 # nieudana kopia pre-restore ⇒ dest nietknięty
 FAKE2="${TMP}/sysroot2"

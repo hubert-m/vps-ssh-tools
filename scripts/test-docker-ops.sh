@@ -105,6 +105,13 @@ if [[ "${cmd}" == "inspect" ]]; then
       _v="$(printf '%s' "${HM_DOCKER_INSPECT_RESTART}" | tr ';' '\n' | sed -n "s/^${target}=//p" | head -1)"
       echo "${_v:-no}"
     elif [[ "${target}" == "cid1" ]]; then echo 'no'; else echo 'unless-stopped'; fi
+  elif [[ "${fmt}" == *oneoff* ]]; then
+    if [[ -n "${HM_DOCKER_INSPECT_ONEOFF:-}" ]]; then
+      _v="$(printf '%s' "${HM_DOCKER_INSPECT_ONEOFF}" | tr ';' '\n' | sed -n "s/^${target}=//p" | head -1)"
+      echo "${_v:-False}"
+    else
+      echo 'False'
+    fi
   elif [[ "${fmt}" == *Healthcheck* ]]; then
     if [[ "${target}" == "cid1" ]]; then echo 'no'; else echo 'yes'; fi
   elif [[ "${fmt}" == *Privileged* ]]; then
@@ -331,7 +338,18 @@ if hm_docker_health_ok app_staging; then
 else
   ok health-oneshot-fail-exit
 fi
-unset HM_DOCKER_INSPECT_STATUS HM_DOCKER_INSPECT_EXIT HM_DOCKER_INSPECT_RESTART HM_DOCKER_INSPECT_HEALTH
+# compose run (oneoff=True, exit 3) nie blokuje healthy stacka
+export HM_DOCKER_INSPECT_STATUS='cid1=running;cid2=exited'
+export HM_DOCKER_INSPECT_EXIT='cid1=0;cid2=3'
+export HM_DOCKER_INSPECT_RESTART='cid1=unless-stopped;cid2=no'
+export HM_DOCKER_INSPECT_HEALTH='cid1=healthy;cid2='
+export HM_DOCKER_INSPECT_ONEOFF='cid2=True'
+if hm_docker_health_ok app_staging; then
+  ok health-skip-compose-run-oneoff
+else
+  bad health-skip-compose-run-oneoff
+fi
+unset HM_DOCKER_INSPECT_STATUS HM_DOCKER_INSPECT_EXIT HM_DOCKER_INSPECT_RESTART HM_DOCKER_INSPECT_HEALTH HM_DOCKER_INSPECT_ONEOFF
 export DOCKER_BIN="${DOCKER_BIN_SAVE}"
 export HM_DOCKER_HEALTH=ok
 
