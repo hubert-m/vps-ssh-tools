@@ -16,6 +16,8 @@ curl -fsSL https://raw.githubusercontent.com/hubert-m/vps-ssh-tools/develop/inst
 
 ## [Unreleased] / [vX.Y.Z]
 
+- Fix: backup restore/clone ownership — `nobody`/`nogroup` (OLS lshttpd) → primary group usera (`user:user`), nie `user:nobody`; www-data/nginx bez zmian; test-os-web-group
+
 ## [v1.0.0]
 
 - Feat: disk w kontekście [domena]> — raport i `--heavy` tylko w HOME serwisu (nie cały `/` / `/home`)

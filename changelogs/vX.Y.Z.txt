@@ -1,2 +1,3 @@
 # hmtools vX.Y.Z
 
+- Fix: backup restore/clone ownership — `nobody`/`nogroup` (OLS lshttpd) → primary group usera (`user:user`), nie `user:nobody`; www-data/nginx bez zmian; test-os-web-group

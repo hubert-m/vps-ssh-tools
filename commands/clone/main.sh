@@ -175,9 +175,13 @@ hm_clone_fix_ownership() {
     hm_backup_restore_fix_ownership "${root}" "${user}" "${docroot}"
     return $?
   fi
-  local webgrp
-  webgrp="$(hm_os_web_group 2>/dev/null || echo nogroup)"
-  chown -R "${user}:${user}" -- "${root}" 2>/dev/null || true
+  local webgrp ug
+  ug="$(id -gn "${user}" 2>/dev/null || echo "${user}")"
+  webgrp="$(hm_os_web_group 2>/dev/null || true)"
+  case "${webgrp}" in
+    ''|nobody|nogroup) webgrp="${ug}" ;;
+  esac
+  chown -R "${user}:${ug}" -- "${root}" 2>/dev/null || true
   [[ -n "${docroot}" && -d "${docroot}" ]] && chown "${user}:${webgrp}" -- "${docroot}" 2>/dev/null || true
 }
 

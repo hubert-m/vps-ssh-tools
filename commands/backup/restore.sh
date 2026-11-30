@@ -387,7 +387,7 @@ hm_backup_restore_recreate_db() {
   return 0
 }
 
-# Po restore: user:user wewnątrz, ale public_html/docroot zachowuje grupę WWW (nogroup/lsadm) — jak perms fix.
+# Po restore: user:primary wewnątrz; public_html → www-data/nginx gdy dostępne (nie nobody/nogroup z OLS).
 # Symlinki: chown -h (bez follow) — inaczej live/ → archive i skróty dostają root:root.
 # User serwisu do chown: manifest kreatora → site_user ze snapshota → unix-account → HM_SITE_USER.
 # Nigdy root/nobody/www-* (HOME po kill może być root:root — nie bierz z stat).
@@ -463,27 +463,30 @@ hm_backup_restore_fix_ownership() {
   local target_dir="$1"
   local user="$2"
   local docroot="${3:-}"
-  local webgrp=""
+  local webgrp="" ug=""
 
   [[ -n "${user}" ]] && id "${user}" >/dev/null 2>&1 || return 1
   [[ -n "${target_dir}" && -d "${target_dir}" ]] || return 1
 
+  ug="$(id -gn "${user}" 2>/dev/null || echo "${user}")"
   if declare -F hm_os_web_group >/dev/null 2>&1; then
     webgrp="$(hm_os_web_group 2>/dev/null || true)"
   fi
-  [[ -n "${webgrp}" ]] || webgrp="nogroup"
+  # nobody/nogroup = proces OLS (lshttpd), nie setgid jak www-data — CyberPanel trzyma user:user
+  case "${webgrp}" in
+    ''|nobody|nogroup) webgrp="${ug}" ;;
+  esac
   if ! getent group "${webgrp}" >/dev/null 2>&1; then
-    webgrp="${user}"
+    webgrp="${ug}"
   fi
 
-  hm_info "chown -h plików → ${user}:${webgrp} (public_html/releases/shared/logs; reszta home: ${user}:${user})"
-  # Katalog serwisu: user:webgrp (nie user:user) — nginx/apache musi wejść do home (750)
+  hm_info "chown -h plików → ${user}:${webgrp} (public_html/releases/shared/logs; reszta home: ${user}:${ug})"
+  # Katalog serwisu: user:webgrp (nginx/apache → www-data; OLS → primary group usera)
   chown -h "${user}:${webgrp}" -- "${target_dir}" 2>/dev/null \
     || chown "${user}:${webgrp}" -- "${target_dir}" 2>/dev/null \
-    || chown "${user}:${user}" -- "${target_dir}" 2>/dev/null || true
+    || chown "${user}:${ug}" -- "${target_dir}" 2>/dev/null || true
 
-  # public_html/releases/shared (+ logs/tmp): całość user:webgrp (setgid jak site new).
-  # Wcześniej wnętrze dostawało user:user → pliki 640 / kat. 750 niewidoczne dla nginx.
+  # public_html/releases/shared (+ logs/tmp): całość user:webgrp (setgid jak site new na nginx).
   local ent base
   while IFS= read -r -d '' ent; do
     base="$(basename "${ent}")"
@@ -499,11 +502,11 @@ hm_backup_restore_fix_ownership() {
         ;;
     esac
     if [[ -L "${ent}" ]]; then
-      chown -h "${user}:${user}" -- "${ent}" 2>/dev/null || true
+      chown -h "${user}:${ug}" -- "${ent}" 2>/dev/null || true
       continue
     fi
-    find -P "${ent}" -xdev -exec chown -h "${user}:${user}" -- {} + 2>/dev/null \
-      || find -P "${ent}" -xdev -exec chown "${user}:${user}" -- {} + 2>/dev/null || true
+    find -P "${ent}" -xdev -exec chown -h "${user}:${ug}" -- {} + 2>/dev/null \
+      || find -P "${ent}" -xdev -exec chown "${user}:${ug}" -- {} + 2>/dev/null || true
   done < <(find -P "${target_dir}" -xdev -mindepth 1 -maxdepth 1 -print0 2>/dev/null)
 
   if [[ -n "${docroot}" && -d "${docroot}" ]]; then
@@ -2580,7 +2583,7 @@ _hm_backup_restore_body() {
       if [[ -n "${_own_user}" ]] && ! id "${_own_user}" >/dev/null 2>&1 && [[ "${restore_unix}" -eq 0 ]]; then
         plan_steps+=("UWAGA Unix: user \`${_own_user}\` z manifestu NIE ISTNIEJE i brak unix-account.meta — pliki zostaną jako root (tar --no-same-owner); utwórz usera ręcznie lub użyj nowszego archive")
       else
-        plan_steps+=("Właściciel plików: ${_own_user:-user}:${_own_user:-user} wewnątrz; public_html/docroot → grupa WWW (nogroup/lsadm), nie user:user")
+        plan_steps+=("Właściciel plików: ${_own_user:-user}:grupa (www-data/nginx na nginx/apache; na OLS primary group usera — nie nobody)")
       fi
     fi
   fi

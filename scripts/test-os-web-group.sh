@@ -118,6 +118,49 @@ else
 fi
 rm -rf "${tmp}" "${CHOWN_LOG}"
 
+# --- (g) OLS nobody → primary group usera (nie user:nobody) ---
+CHOWN_LOG="$(mktemp)"
+: > "${CHOWN_LOG}"
+chown() {
+  printf '%s\n' "$*" >> "${CHOWN_LOG}"
+  return 0
+}
+id() {
+  if [[ "${1:-}" == "-gn" ]]; then
+    printf '%s\n' "${2:-siteuser}"
+    return 0
+  fi
+  return 0
+}
+hm_os_web_group() { printf 'nobody'; }
+tmp="$(mktemp -d)"
+mkdir -p "${tmp}/site/public_html"
+hm_backup_restore_fix_ownership "${tmp}/site" "siteuser" "${tmp}/site/public_html" || true
+if grep -q 'siteuser:siteuser' "${CHOWN_LOG}" && ! grep -q 'siteuser:nobody' "${CHOWN_LOG}"; then
+  pass "(g) restore OLS nobody → user:user"
+else
+  fail "(g) chown: $(cat "${CHOWN_LOG}")"
+fi
+rm -rf "${tmp}" "${CHOWN_LOG}"
+
+# --- (h) nogroup → primary ---
+CHOWN_LOG="$(mktemp)"
+: > "${CHOWN_LOG}"
+chown() {
+  printf '%s\n' "$*" >> "${CHOWN_LOG}"
+  return 0
+}
+hm_os_web_group() { printf 'nogroup'; }
+tmp="$(mktemp -d)"
+mkdir -p "${tmp}/site/public_html"
+hm_backup_restore_fix_ownership "${tmp}/site" "siteuser" "${tmp}/site/public_html" || true
+if grep -q 'siteuser:siteuser' "${CHOWN_LOG}" && ! grep -q 'siteuser:nogroup' "${CHOWN_LOG}"; then
+  pass "(h) restore nogroup → user:user"
+else
+  fail "(h) chown: $(cat "${CHOWN_LOG}")"
+fi
+rm -rf "${tmp}" "${CHOWN_LOG}"
+
 if [[ "${FAIL}" -eq 0 ]]; then
   echo "ALL PASSED (${PASS})"
 else
