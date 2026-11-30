@@ -129,18 +129,18 @@ else
   fail=1
 fi
 
-# Kontrakt kodu (zawsze): home + wnętrze public_html → webgrp
-if grep -q 'chown -h "${user}:${webgrp}" -- "${target_dir}"' commands/backup/restore.sh; then
-  echo "OK   ownership-home-uses-webgrp"
+# Kontrakt: HOME nginx → webgrp; OLS HOME → primary; public_html → doc_grp (w tym nobody)
+if grep -q 'chown -h "${user}:${home_grp}" -- "${target_dir}"' commands/backup/restore.sh; then
+  echo "OK   ownership-home-uses-home_grp"
 else
-  echo "FAIL ownership-home-uses-webgrp"
+  echo "FAIL ownership-home-uses-home_grp"
   fail=1
 fi
 if grep -A3 'public_html|logs|releases|tmp|shared' commands/backup/restore.sh \
-     | grep -q 'user}:${webgrp}'; then
-  echo "OK   ownership-public_html-webgrp"
+     | grep -q 'user}:${doc_grp}'; then
+  echo "OK   ownership-public_html-doc_grp"
 else
-  echo "FAIL ownership-public_html-webgrp"
+  echo "FAIL ownership-public_html-doc_grp"
   fail=1
 fi
 if grep -q 'find -P "${ent}" -xdev -mindepth 1 -print0' commands/backup/restore.sh \

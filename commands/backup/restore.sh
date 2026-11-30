@@ -463,40 +463,62 @@ hm_backup_restore_fix_ownership() {
   local target_dir="$1"
   local user="$2"
   local docroot="${3:-}"
-  local webgrp="" ug=""
+  local raw="" ug="" home_grp="" doc_grp="" mode other
 
   [[ -n "${user}" ]] && id "${user}" >/dev/null 2>&1 || return 1
   [[ -n "${target_dir}" && -d "${target_dir}" ]] || return 1
 
   ug="$(id -gn "${user}" 2>/dev/null || echo "${user}")"
   if declare -F hm_os_web_group >/dev/null 2>&1; then
-    webgrp="$(hm_os_web_group 2>/dev/null || true)"
+    raw="$(hm_os_web_group 2>/dev/null || true)"
   fi
-  # nobody/nogroup = proces OLS (lshttpd), nie setgid jak www-data — CyberPanel trzyma user:user
-  case "${webgrp}" in
-    ''|nobody|nogroup) webgrp="${ug}" ;;
+  # nginx/apache: www-data/nginx na HOME i docroot (worker musi wejść przy 750).
+  # OLS: lshttpd = nobody. HOME zostaje user:user (jak przed archive, file manager).
+  # public_html zostaje user:nobody — przy 750 worker bez tej grupy nie czyta katalogu
+  # i OpenLiteSpeed (restrained) zwraca 404 zamiast strony.
+  home_grp="${ug}"
+  doc_grp="${ug}"
+  case "${raw}" in
+    nobody|nogroup)
+      if getent group "${raw}" >/dev/null 2>&1; then
+        doc_grp="${raw}"
+      fi
+      ;;
+    "")
+      ;;
+    *)
+      if getent group "${raw}" >/dev/null 2>&1; then
+        home_grp="${raw}"
+        doc_grp="${raw}"
+      fi
+      ;;
   esac
-  if ! getent group "${webgrp}" >/dev/null 2>&1; then
-    webgrp="${ug}"
-  fi
 
-  hm_info "chown -h plików → ${user}:${webgrp} (public_html/releases/shared/logs; reszta home: ${user}:${ug})"
-  # Katalog serwisu: user:webgrp (nginx/apache → www-data; OLS → primary group usera)
-  chown -h "${user}:${webgrp}" -- "${target_dir}" 2>/dev/null \
-    || chown "${user}:${webgrp}" -- "${target_dir}" 2>/dev/null \
+  hm_info "chown HOME ${user}:${home_grp}; public_html/logs/releases/shared/tmp → ${user}:${doc_grp}"
+  chown -h "${user}:${home_grp}" -- "${target_dir}" 2>/dev/null \
+    || chown "${user}:${home_grp}" -- "${target_dir}" 2>/dev/null \
     || chown "${user}:${ug}" -- "${target_dir}" 2>/dev/null || true
 
-  # public_html/releases/shared (+ logs/tmp): całość user:webgrp (setgid jak site new na nginx).
+  # HOME user:user 750 nie wpuszcza workera nobody — samo o+x (jak CyberPanel 711), bez o+r.
+  if [[ "${doc_grp}" == "nobody" || "${doc_grp}" == "nogroup" ]]; then
+    mode="$(stat -c '%a' "${target_dir}" 2>/dev/null || stat -f '%OLp' "${target_dir}" 2>/dev/null || true)"
+    other="${mode: -1}"
+    case "${other}" in
+      1|3|5|7) ;;
+      *) chmod o+x -- "${target_dir}" 2>/dev/null || true ;;
+    esac
+  fi
+
   local ent base
   while IFS= read -r -d '' ent; do
     base="$(basename "${ent}")"
     case "${base}" in
       public_html|logs|releases|tmp|shared)
         if [[ -d "${ent}" && ! -L "${ent}" ]]; then
-          find -P "${ent}" -xdev -exec chown -h "${user}:${webgrp}" -- {} + 2>/dev/null \
-            || find -P "${ent}" -xdev -exec chown "${user}:${webgrp}" -- {} + 2>/dev/null \
-            || chown -hR "${user}:${webgrp}" -- "${ent}" 2>/dev/null \
-            || chown -R "${user}:${webgrp}" -- "${ent}" 2>/dev/null || true
+          find -P "${ent}" -xdev -exec chown -h "${user}:${doc_grp}" -- {} + 2>/dev/null \
+            || find -P "${ent}" -xdev -exec chown "${user}:${doc_grp}" -- {} + 2>/dev/null \
+            || chown -hR "${user}:${doc_grp}" -- "${ent}" 2>/dev/null \
+            || chown -R "${user}:${doc_grp}" -- "${ent}" 2>/dev/null || true
           continue
         fi
         ;;
@@ -514,8 +536,8 @@ hm_backup_restore_fix_ownership() {
     rd="$(realpath -m "${docroot}" 2>/dev/null || echo "${docroot}")"
     rt="$(realpath -m "${target_dir}" 2>/dev/null || echo "${target_dir}")"
     if [[ "${rd}" == "${rt}" || "${rd}" == "${rt}"/* ]]; then
-      chown -h "${user}:${webgrp}" -- "${docroot}" 2>/dev/null \
-        || chown "${user}:${webgrp}" -- "${docroot}" 2>/dev/null || true
+      chown -h "${user}:${doc_grp}" -- "${docroot}" 2>/dev/null \
+        || chown "${user}:${doc_grp}" -- "${docroot}" 2>/dev/null || true
     fi
   fi
   return 0

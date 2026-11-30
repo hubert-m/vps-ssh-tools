@@ -118,7 +118,7 @@ else
 fi
 rm -rf "${tmp}" "${CHOWN_LOG}"
 
-# --- (g) OLS nobody → primary group usera (nie user:nobody) ---
+# --- (g) OLS: HOME user:user, public_html user:nobody (worker czyta 750) ---
 CHOWN_LOG="$(mktemp)"
 : > "${CHOWN_LOG}"
 chown() {
@@ -135,15 +135,23 @@ id() {
 hm_os_web_group() { printf 'nobody'; }
 tmp="$(mktemp -d)"
 mkdir -p "${tmp}/site/public_html"
+chmod 750 "${tmp}/site" 2>/dev/null || true
 hm_backup_restore_fix_ownership "${tmp}/site" "siteuser" "${tmp}/site/public_html" || true
-if grep -q 'siteuser:siteuser' "${CHOWN_LOG}" && ! grep -q 'siteuser:nobody' "${CHOWN_LOG}"; then
-  pass "(g) restore OLS nobody → user:user"
+if grep -q "siteuser:siteuser -- ${tmp}/site" "${CHOWN_LOG}" \
+  && grep -q "siteuser:nobody -- ${tmp}/site/public_html" "${CHOWN_LOG}"; then
+  pass "(g) OLS HOME user:user, public_html user:nobody"
 else
   fail "(g) chown: $(cat "${CHOWN_LOG}")"
 fi
+# 750 bez o+x blokuje wejście nobody → po fixie home ma o+x
+omode="$(stat -c '%a' "${tmp}/site" 2>/dev/null || stat -f '%OLp' "${tmp}/site" 2>/dev/null || echo 0)"
+case "${omode: -1}" in
+  1|3|5|7) pass "(g) HOME o+x dla workera" ;;
+  *) fail "(g) HOME bez o+x mode=${omode}" ;;
+esac
 rm -rf "${tmp}" "${CHOWN_LOG}"
 
-# --- (h) nogroup → primary ---
+# --- (h) nogroup: HOME primary, docroot nogroup ---
 CHOWN_LOG="$(mktemp)"
 : > "${CHOWN_LOG}"
 chown() {
@@ -154,8 +162,9 @@ hm_os_web_group() { printf 'nogroup'; }
 tmp="$(mktemp -d)"
 mkdir -p "${tmp}/site/public_html"
 hm_backup_restore_fix_ownership "${tmp}/site" "siteuser" "${tmp}/site/public_html" || true
-if grep -q 'siteuser:siteuser' "${CHOWN_LOG}" && ! grep -q 'siteuser:nogroup' "${CHOWN_LOG}"; then
-  pass "(h) restore nogroup → user:user"
+if grep -q "siteuser:siteuser -- ${tmp}/site" "${CHOWN_LOG}" \
+  && grep -q "siteuser:nogroup -- ${tmp}/site/public_html" "${CHOWN_LOG}"; then
+  pass "(h) OLS nogroup tylko na public_html"
 else
   fail "(h) chown: $(cat "${CHOWN_LOG}")"
 fi

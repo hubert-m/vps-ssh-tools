@@ -16,7 +16,7 @@ curl -fsSL https://raw.githubusercontent.com/hubert-m/vps-ssh-tools/develop/inst
 
 ## [Unreleased] / [vX.Y.Z]
 
-- Fix: backup restore/clone ownership — `nobody`/`nogroup` (OLS lshttpd) → primary group usera (`user:user`), nie `user:nobody`; www-data/nginx bez zmian; test-os-web-group
+- Fix: backup restore/clone ownership — HOME OLS `user:user` (+ `o+x` gdy 750); `public_html` zostaje `user:nobody` (worker lshttpd, inaczej restrained OLS → HTTP 404); www-data/nginx bez zmian; test-os-web-group
 
 ## [v1.0.0]
 
