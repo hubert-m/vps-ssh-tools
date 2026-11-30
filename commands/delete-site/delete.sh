@@ -1020,17 +1020,18 @@ DELETE FROM websiteFunctions_websites WHERE domain = ${cdq};
         hm_progress_bar "${i}" "${total}" "CyberPanel DB…"
         local dq
         dq="$(hm_sql_quote "${domain}")"
-        # childdomains pod masterem (FK) + ewentualne wiersze child jako website
+        # childdomains pod masterem (FK) + ewentualne wiersze child jako website.
+        # Błąd SQL (np. FK) idzie na terminal, ale nie przerywa usuwania.
         hm_mysql_exec cyberpanel -e "
 DELETE c FROM websiteFunctions_childdomains c
   INNER JOIN websiteFunctions_websites w ON c.master_id = w.id
   WHERE w.domain = ${dq};
 DELETE FROM websiteFunctions_childdomains WHERE domain = ${dq};
 DELETE FROM websiteFunctions_websites WHERE domain = ${dq};
-" 2>/dev/null || true
+" || true
         hm_mysql_exec cyberpanel -e "
 DELETE FROM websites_website WHERE domainName = ${dq};
-" 2>/dev/null || true
+" || true
         hm_ok "Wpisy CyberPanel dla ${domain} usunięte (jeśli istniały)."
         ;;
       ols)
@@ -1237,4 +1238,206 @@ EOF
 
 cmd_delete_site() {
   hm_site_delete "$@"
+}
+
+# Identyfikator tabeli/kolumny z information_schema — nic poza [A-Za-z0-9_].
+hm_cp_sql_ident() {
+  [[ "${1:-}" =~ ^[A-Za-z_][A-Za-z0-9_]{0,63}$ ]]
+}
+
+# Błąd mysql zostaje na terminalu. Kod ≠ 0 nie przerywa dalszych DELETE.
+hm_cp_sql_try() {
+  local label="$1"
+  shift
+  hm_info "${label}"
+  local rc=0
+  set +e
+  hm_mysql_exec cyberpanel "$@"
+  rc=$?
+  set -e
+  if [[ "${rc}" -ne 0 ]]; then
+    hm_warn "SQL nieudane (kod ${rc}): ${label}"
+  fi
+  return 0
+}
+
+# Usuń wiersze wskazujące na table.column = value (rekurencja po kluczach obcych).
+hm_cp_delete_refs() {
+  local table="$1" column="$2" value="$3" depth="${4:-0}"
+  local fk_sql fks fk_table fk_col child_ids cid has_id
+  hm_cp_sql_ident "${table}" || return 0
+  hm_cp_sql_ident "${column}" || return 0
+  [[ "${value}" =~ ^[0-9]+$ ]] || return 0
+  [[ "${depth}" -le 5 ]] || return 0
+  [[ "${HM_CP_PURGE_SEEN}" == *"|${table}:${value}|"* ]] && return 0
+  HM_CP_PURGE_SEEN="${HM_CP_PURGE_SEEN}|${table}:${value}|"
+
+  fk_sql="
+SELECT TABLE_NAME, COLUMN_NAME
+FROM information_schema.KEY_COLUMN_USAGE
+WHERE TABLE_SCHEMA = 'cyberpanel'
+  AND REFERENCED_TABLE_SCHEMA = 'cyberpanel'
+  AND REFERENCED_TABLE_NAME = $(hm_sql_quote "${table}")
+  AND REFERENCED_COLUMN_NAME = $(hm_sql_quote "${column}")
+  AND TABLE_NAME <> $(hm_sql_quote "${table}");"
+  set +e
+  fks="$(hm_mysql_exec cyberpanel -e "${fk_sql}" 2>&1)"
+  local fk_rc=$?
+  set -e
+  if [[ "${fk_rc}" -ne 0 ]]; then
+    hm_warn "Odczyt kluczy obcych dla ${table} nieudany:"
+    printf '%s\n' "${fks}"
+    fks=""
+  fi
+  while IFS=$'\t' read -r fk_table fk_col; do
+    [[ -n "${fk_table}" && -n "${fk_col}" ]] || continue
+    hm_cp_sql_ident "${fk_table}" || continue
+    hm_cp_sql_ident "${fk_col}" || continue
+    has_id="$(hm_mysql_exec cyberpanel -e "
+SELECT COUNT(*) FROM information_schema.COLUMNS
+WHERE TABLE_SCHEMA = 'cyberpanel'
+  AND TABLE_NAME = $(hm_sql_quote "${fk_table}")
+  AND COLUMN_NAME = 'id';
+" 2>/dev/null | tr -d '[:space:]' || true)"
+    if [[ "${has_id}" == "1" ]]; then
+      child_ids="$(hm_mysql_exec cyberpanel -e "SELECT id FROM \`${fk_table}\` WHERE \`${fk_col}\` = ${value};" 2>/dev/null || true)"
+      while IFS= read -r cid; do
+        [[ "${cid}" =~ ^[0-9]+$ ]] || continue
+        hm_cp_delete_refs "${fk_table}" "id" "${cid}" "$((depth + 1))"
+      done <<< "${child_ids}"
+    fi
+    hm_cp_sql_try "DELETE FROM ${fk_table} WHERE ${fk_col}=${value}" \
+      -e "DELETE FROM \`${fk_table}\` WHERE \`${fk_col}\` = ${value};"
+  done <<< "${fks}"
+}
+
+# Sam wpis domeny w bazie CyberPanel — bez katalogu strony na dysku.
+# webs delete przy braku katalogu kończy się wcześniej i do tego SQL nie dochodzi.
+hm_cyberpanel_purge_website() {
+  local domain="" yes=0 a
+  for a in "$@"; do
+    case "${a}" in
+      --yes|-y) yes=1 ;;
+      --help|-h)
+        cat <<'EOF'
+Użycie: webs purge-panel <numer|domena> [--yes]
+
+Kasuje wpis domeny w bazie cyberpanel (websiteFunctions_websites i wiersze,
+które trzymają do niego klucz obcy). Nie rusza plików, vhosta ani kont Unix.
+Błąd SQL jest wypisywany i nie zatrzymuje kolejnych DELETE.
+Na końcu powtarza:
+  SELECT id, domain FROM websiteFunctions_websites WHERE domain = '…';
+EOF
+        return 0
+        ;;
+      -*)
+        hm_err "Nieznana flaga: ${a}"
+        return 1
+        ;;
+      *)
+        if [[ -z "${domain}" ]]; then
+          domain="${a}"
+        else
+          hm_err "Za dużo argumentów: ${a}"
+          return 1
+        fi
+        ;;
+    esac
+  done
+  [[ -n "${domain}" ]] || domain="${HM_SITE_DOMAIN:-}"
+  [[ -n "${domain}" ]] || {
+    hm_err "Użycie: webs purge-panel <numer|domena>"
+    return 1
+  }
+
+  hm_detect_all
+  if [[ "${PANEL:-}" != "cyberpanel" ]]; then
+    hm_err "webs purge-panel działa tylko na CyberPanel (baza cyberpanel)."
+    return 1
+  fi
+
+  if declare -F hm_find_site_by_arg >/dev/null 2>&1; then
+    local resolved=""
+    resolved="$(hm_find_site_by_arg "${domain}" 2>/dev/null || true)"
+    [[ -n "${resolved}" ]] && domain="${resolved}"
+  fi
+  if ! hm_is_valid_domain "${domain}"; then
+    hm_err "Nieprawidłowa domena: ${domain}"
+    return 1
+  fi
+
+  local q row ids id
+  q="$(hm_sql_quote "${domain}")"
+  echo "${C_BOLD}Wpis CyberPanel — ${domain}${C_RESET}"
+  hm_info "SELECT id, domain FROM websiteFunctions_websites WHERE domain = ${q};"
+  set +e
+  row="$(hm_mysql_exec cyberpanel -e "SELECT id, domain FROM websiteFunctions_websites WHERE domain = ${q};" 2>&1)"
+  local sel_rc=$?
+  set -e
+  if [[ "${sel_rc}" -ne 0 ]]; then
+    hm_err "Odczyt websiteFunctions_websites nieudany:"
+    printf '%s\n' "${row}"
+    return 1
+  fi
+  if [[ -n "${row}" ]]; then
+    printf '%s\n' "${row}" | sed 's/^/  /'
+  else
+    echo "  (brak wiersza w websiteFunctions_websites)"
+  fi
+
+  local -a steps=()
+  steps+=("Odczyt kluczy obcych do websiteFunctions_websites i DELETE wierszy tylko tego id (błąd SQL na terminal, bez przerywania)")
+  steps+=("DELETE childdomains / websites / websites_website dla ${domain}")
+  steps+=("Ponowny SELECT id, domain FROM websiteFunctions_websites WHERE domain = ${q}")
+  if [[ "${yes}" -eq 1 ]]; then
+    hm_confirm_plan "webs purge-panel — ${domain}" \
+      "Tylko baza CyberPanel. Pliki i konto Unix zostają." \
+      --yes "${steps[@]}" || return 1
+  else
+    hm_confirm_plan "webs purge-panel — ${domain}" \
+      "Tylko baza CyberPanel. Pliki i konto Unix zostają." \
+      "${steps[@]}" || return 1
+  fi
+
+  HM_CP_PURGE_SEEN="|"
+  ids="$(hm_mysql_exec cyberpanel -e "SELECT id FROM websiteFunctions_websites WHERE domain = ${q};" 2>/dev/null || true)"
+  while IFS= read -r id; do
+    [[ "${id}" =~ ^[0-9]+$ ]] || continue
+    hm_cp_delete_refs "websiteFunctions_websites" "id" "${id}" 0
+  done <<< "${ids}"
+
+  hm_cp_sql_try "DELETE childdomains powiązane z masterem ${domain}" -e "
+DELETE c FROM websiteFunctions_childdomains c
+  INNER JOIN websiteFunctions_websites w ON c.master_id = w.id
+  WHERE w.domain = ${q};"
+  hm_cp_sql_try "DELETE FROM websiteFunctions_childdomains WHERE domain=${q}" -e "
+DELETE FROM websiteFunctions_childdomains WHERE domain = ${q};"
+  hm_cp_sql_try "DELETE FROM websiteFunctions_websites WHERE domain=${q}" -e "
+DELETE FROM websiteFunctions_websites WHERE domain = ${q};"
+  hm_cp_sql_try "DELETE FROM websites_website WHERE domainName=${q}" -e "
+DELETE FROM websites_website WHERE domainName = ${q};"
+
+  hm_info "SELECT id, domain FROM websiteFunctions_websites WHERE domain = ${q};"
+  set +e
+  row="$(hm_mysql_exec cyberpanel -e "SELECT id, domain FROM websiteFunctions_websites WHERE domain = ${q};" 2>&1)"
+  sel_rc=$?
+  set -e
+  if [[ "${sel_rc}" -ne 0 ]]; then
+    hm_err "Kontrolny SELECT nieudany:"
+    printf '%s\n' "${row}"
+    return 1
+  fi
+  if [[ -n "${row}" ]]; then
+    printf '%s\n' "${row}" | sed 's/^/  /'
+    hm_err "Wiersz websiteFunctions_websites dla ${domain} nadal jest. Błąd SQL jest powyżej."
+    return 1
+  fi
+  hm_ok "Brak wiersza websiteFunctions_websites dla ${domain}."
+  HM_SITES_LIST=()
+  hm_discover_sites 2>/dev/null || true
+  if [[ "${HM_SITE_DOMAIN:-}" == "${domain}" ]]; then
+    hm_clear_site_context
+    hm_info "Wyczyszczono kontekst strony."
+  fi
+  return 0
 }

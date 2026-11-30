@@ -180,7 +180,23 @@ cmd_site_logs() {
 }
 
 cmd_site_backup() {
-  hm_backup_site "${HM_SITE_DOMAIN}"
+  [[ -n "${HM_SITE_DOMAIN:-}" ]] || {
+    hm_err "Brak kontekstu strony."
+    return 1
+  }
+  HM_BACKUP_ARGS_REST=()
+  hm_backup_parse_target_args "$@"
+  hm_backup_take_installer_flag ${HM_BACKUP_ARGS_REST[@]+"${HM_BACKUP_ARGS_REST[@]}"} || return 1
+  if [[ ${#HM_BACKUP_ARGS_REST[@]} -gt 0 ]]; then
+    hm_err "W kontekście strony: backup [--make-installer] [--target n|--targets a,b]"
+    return 1
+  fi
+  hm_load_config
+  echo "Cele: ${HM_BACKUP_TARGETS_SELECTED:-$(hm_backup_default_target_name)}"
+  if [[ "${HM_BACKUP_MAKE_INSTALLER:-0}" == "1" ]]; then
+    hm_info "Do kopii zostanie dodany install.sh (pytania o katalog, konto SSH i bazy)."
+  fi
+  hm_backup_run_on_targets site "${HM_SITE_DOMAIN}"
 }
 
 hm_clean_count_entries() {

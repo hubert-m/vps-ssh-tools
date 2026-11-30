@@ -226,12 +226,13 @@ cmd_renew_ssl() {
   fi
 
   local ok=0 rc
+  hm_ssl_acme_prepare "${domain}"
   # 1) CyberPanel CLI
   if hm_have_cmd cyberpanel; then
     hm_ssl_clear_self_signed_before_issue "${domain}" || return 1
     hm_info "CyberPanel: issueSSL --domainName ${domain}"
     set +e
-    hm_run cyberpanel issueSSL --domainName "${domain}"
+    hm_ssl_run cyberpanel issueSSL --domainName "${domain}"
     rc=$?
     set -e
     if [[ "${rc}" -eq 0 ]]; then
@@ -248,24 +249,26 @@ cmd_renew_ssl() {
     acme="$(hm_ssl_find_acme 2>/dev/null || true)"
     if [[ -n "${acme}" ]]; then
       hm_ssl_clear_self_signed_before_issue "${domain}" || return 1
+      hm_ssl_acme_prepare "${domain}"
       hm_info "acme.sh renew/issue dla ${domain}…"
-      "${acme}" --set-default-ca --server letsencrypt >/dev/null 2>&1 || true
+      hm_ssl_exec "${acme}" --set-default-ca --server letsencrypt \
+        || hm_warn "acme.sh --set-default-ca nieudane — szczegóły powyżej, idę dalej."
       set +e
-      if "${acme}" --list 2>/dev/null | grep -Fq -- "${domain}"; then
-        hm_run "${acme}" --renew -d "${domain}" --force
+      if hm_ssl_exec "${acme}" --list | grep -Fq -- "${domain}"; then
+        hm_ssl_run "${acme}" --renew -d "${domain}" --force
         rc=$?
       else
         local webroot=""
         webroot="$(hm_ssl_docroot_for_domain "${domain}" 2>/dev/null || true)"
         mkdir -p "/etc/letsencrypt/live/${domain}" 2>/dev/null || true
         if [[ -n "${webroot}" ]]; then
-          hm_run "${acme}" --issue -d "${domain}" -d "www.${domain}" -w "${webroot}" --force \
+          hm_ssl_run "${acme}" --issue -d "${domain}" -d "www.${domain}" -w "${webroot}" --force \
             --cert-file "/etc/letsencrypt/live/${domain}/cert.pem" \
             --key-file "/etc/letsencrypt/live/${domain}/privkey.pem" \
             --fullchain-file "/etc/letsencrypt/live/${domain}/fullchain.pem"
           rc=$?
           if [[ "${rc}" -ne 0 ]]; then
-            hm_run "${acme}" --issue -d "${domain}" -w "${webroot}" --force \
+            hm_ssl_run "${acme}" --issue -d "${domain}" -w "${webroot}" --force \
               --cert-file "/etc/letsencrypt/live/${domain}/cert.pem" \
               --key-file "/etc/letsencrypt/live/${domain}/privkey.pem" \
               --fullchain-file "/etc/letsencrypt/live/${domain}/fullchain.pem"

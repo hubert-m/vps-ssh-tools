@@ -261,6 +261,78 @@ grep -q 'SELF-SIGNED' commands/ssl/main.sh && echo "OK   list-selfsigned-label" 
   fail=1
 }
 
+# acme.sh: LOG_LEVEL=INFO / DEBUG=False w account.conf → usunięte; liczba zostaje
+acme_home="$(mktemp -d)"
+export HM_SSL_ACME_HOME="${acme_home}"
+mkdir -p "${acme_home}/shop.test"
+printf '%s\n' "ACCOUNT_EMAIL='a@b.c'" "LOG_LEVEL='INFO'" "DEBUG=False" "SYS_LOG=1" "Le_Webroot='/x'" \
+  > "${acme_home}/account.conf"
+printf '%s\n' "LOG_LEVEL=2" "DEBUG='False'" > "${acme_home}/shop.test/shop.test.conf"
+LOG_LEVEL=INFO
+hm_ssl_acme_prepare shop.test >/dev/null
+if grep -q "LOG_LEVEL" "${acme_home}/account.conf"; then
+  echo "FAIL acme-conf-drop-info"
+  fail=1
+else
+  echo "OK   acme-conf-drop-info"
+fi
+if grep -q "DEBUG" "${acme_home}/account.conf"; then
+  echo "FAIL acme-conf-drop-false"
+  fail=1
+else
+  echo "OK   acme-conf-drop-false"
+fi
+grep -q "SYS_LOG=1" "${acme_home}/account.conf" && echo "OK   acme-conf-keep-syslog" || {
+  echo "FAIL acme-conf-keep-syslog"
+  fail=1
+}
+grep -q "ACCOUNT_EMAIL" "${acme_home}/account.conf" && echo "OK   acme-conf-keep-email" || {
+  echo "FAIL acme-conf-keep-email"
+  fail=1
+}
+grep -q "LOG_LEVEL=2" "${acme_home}/shop.test/shop.test.conf" && echo "OK   acme-domain-keep-numeric" || {
+  echo "FAIL acme-domain-keep-numeric"
+  fail=1
+}
+grep -q "DEBUG" "${acme_home}/shop.test/shop.test.conf" && {
+  echo "FAIL acme-domain-drop-false"
+  fail=1
+} || echo "OK   acme-domain-drop-false"
+[[ "${LOG_LEVEL}" == "INFO" ]] && echo "OK   log-level-shell-kept" || {
+  echo "FAIL log-level-shell-kept"
+  fail=1
+}
+rm -rf "${acme_home}"
+unset HM_SSL_ACME_HOME
+
+# tekstowe LOG_LEVEL/DEBUG nie giną: dziecko dostaje liczby, powłoka hmtools zostaje przy INFO
+LOG_LEVEL=INFO
+DEBUG=False
+SYS_LOG=nope
+got="$(hm_ssl_exec bash -c 'printf "%s|%s|%s" "${LOG_LEVEL-}" "${DEBUG-}" "${SYS_LOG-}"')"
+[[ "${got}" == "3|0|0" ]] && echo "OK   acme-env-verbose" || {
+  echo "FAIL acme-env-verbose: [${got}]"
+  fail=1
+}
+[[ "${LOG_LEVEL}" == "INFO" && "${DEBUG}" == "False" ]] && echo "OK   acme-env-parent" || {
+  echo "FAIL acme-env-parent"
+  fail=1
+}
+export LOG_LEVEL=2
+unset DEBUG SYS_LOG
+got="$(hm_ssl_exec bash -c 'printf "%s|%s" "${LOG_LEVEL-}" "${DEBUG-unset}"')"
+[[ "${got}" == "2|unset" ]] && echo "OK   acme-env-numeric-kept" || {
+  echo "FAIL acme-env-numeric-kept: [${got}]"
+  fail=1
+}
+unset LOG_LEVEL
+if grep -n 'set-default-ca' commands/ssl/main.sh commands/ssl/issue.sh | grep -q '/dev/null'; then
+  echo "FAIL acme-set-ca-hidden"
+  fail=1
+else
+  echo "OK   acme-set-ca-visible"
+fi
+
 if [[ "${fail}" -ne 0 ]]; then
   echo "FAILED"
   exit 1

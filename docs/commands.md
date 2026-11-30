@@ -59,7 +59,8 @@
 | `version` | Wersja lokalna/remote + changelog tej wersji |
 | `uninstall-hmtools [--yes]` | Usuwa `/hm-tools` i symlink (z potwierdzeniem) |
 | `applog [N]` | Ostatnie N linii logu hmtools (domyślnie 50) |
-| `disk` [`--drive`] [`--inodes`] [`--home`] [`--heavy` [`--count N`] [`--deep N`]] | `df` / inody / top `/home`; `--heavy` — rekurencyjnie najcięższe pliki/katalogi od `/` (domyślnie count=3, deep=5) |
+| `history [N]` / `history -c` / `history -d N` | Ostatnie polecenia hmtools, numerowane jak `history` w bashu (domyślnie 50; `HISTORY_LIMIT`) |
+| `disk` [`--drive`] [`--inodes`] [`--home`] [`--heavy` [`--count N`] [`--deep N`] [`-p ŚCIEŻKA`]] | `df` / inody / top `/home`; `--heavy` — rekurencyjnie najcięższe pliki/katalogi od `/` albo od `-p` (domyślnie count=3, deep=5) |
 | `ols …` | OLS: `status`/`reload`/`restart`/`log`, `stats`/`top`, `htaccess`, `cache`, `proxy`, `admin`, `vhost` |
 | `ssl` | Certyfikaty SSL (status / dni; WYGASŁ i SELF-SIGNED na czerwono) |
 | `ssl issue [domena]` | Pierwsze wystawienie LE albo zamiana self-signed (HTTP-01 + pre-check; `--with-www` / `--aliases`; `--wildcard --dns pdns\|cloudflare`) |

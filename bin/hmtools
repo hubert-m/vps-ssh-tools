@@ -146,6 +146,9 @@ if [[ "${1:-}" == "-c" ]]; then
   else
     _c_args=( "$@" )
   fi
+  if declare -F hm_history_append >/dev/null 2>&1; then
+    hm_history_append "${_c_args[*]}"
+  fi
   set +e
   hm_dispatch "${_c_args[@]}"
   rc=$?
@@ -158,6 +161,9 @@ fi
 
 if [[ $# -gt 0 ]]; then
   hm_log_session_start "oneshot"
+  if declare -F hm_history_append >/dev/null 2>&1; then
+    hm_history_append "$*"
+  fi
   # bez 'local' — jesteśmy poza funkcją (set -e + local = crash)
   _t0="$(date +%s)"
   rc=0
@@ -205,6 +211,9 @@ while true; do
   [[ -z "${line}" ]] && continue
 
   history -s "${line}" 2>/dev/null || true
+  if declare -F hm_history_append >/dev/null 2>&1; then
+    hm_history_append "${line}"
+  fi
 
   # rozbijanie słów BEZ rozwijania globów (*, ?, [...]) względem CWD
   _args=()

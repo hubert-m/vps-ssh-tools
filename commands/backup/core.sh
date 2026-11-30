@@ -808,7 +808,7 @@ hm_backup_site() {
   manifest="$(hm_mktemp .json)"
   local db_list="" db_names=()
   local db_fail=0
-  local -a failed_dbs=()
+  local -a failed_dbs=() inst_dbs=()
 
   # Bazy
   local name user size origin
@@ -821,6 +821,7 @@ hm_backup_site() {
       failed_dbs+=("${name}")
     else
       db_list="${db_list}\"${name}\","
+      inst_dbs+=("${name}|${user}")
     fi
   done < <(hm_dbs_for_site "${domain}" "${HM_SITE_DOCROOT}" "${HM_SITE_ROOT}" "${HM_SITE_USER}")
   db_list="${db_list%,}"
@@ -857,6 +858,46 @@ hm_backup_site() {
       || cat "${HM_SITE_VHOST}" | hm_rclone_rcat "${remote_base}/vhost.conf" || true
   fi
 
+  local installer_name="" inst_local="" unix_home="" inst_arg=""
+  if [[ "${HM_BACKUP_MAKE_INSTALLER:-0}" == "1" ]]; then
+    local -a inst_cmd=()
+    inst_local="$(hm_mktemp .sh)"
+    if [[ -n "${HM_SITE_USER:-}" ]] && getent passwd "${HM_SITE_USER}" >/dev/null 2>&1; then
+      unix_home="$(getent passwd "${HM_SITE_USER}" | awk -F: '{print $6}')"
+    fi
+    inst_cmd=(
+      --out "${inst_local}"
+      --domain "${domain}"
+      --stamp "${stamp}"
+      --root "${backup_root}"
+      --docroot "${HM_SITE_DOCROOT:-}"
+      --user "${HM_SITE_USER:-}"
+      --home "${unix_home}"
+      --php "${HM_SITE_PHP:-}"
+      --host "${BACKUP_HOST_LABEL:-}"
+    )
+    for inst_arg in ${inst_dbs[@]+"${inst_dbs[@]}"}; do
+      inst_cmd+=(--db "${inst_arg}")
+    done
+    if ! hm_backup_render_installer "${inst_cmd[@]}"; then
+      rm -f "${inst_local}"
+      hm_err "Nie udało się zbudować install.sh — usuwam niepełny snapshot ${remote_base}."
+      hm_rclone_purge "${remote_base}"
+      hm_site_context_pop
+      return 1
+    fi
+    if ! hm_rclone_copyto "${inst_local}" "${remote_base}/install.sh"; then
+      rm -f "${inst_local}"
+      hm_err "Upload install.sh nieudany — usuwam niepełny snapshot ${remote_base}."
+      hm_rclone_purge "${remote_base}"
+      hm_site_context_pop
+      return 1
+    fi
+    rm -f "${inst_local}"
+    installer_name="install.sh"
+    hm_ok "Dodano install.sh — na nowym serwerze, w katalogu kopii: bash install.sh"
+  fi
+
   local status="ok"
   [[ "${db_fail}" -eq 0 ]] || status="partial"
 
@@ -890,6 +931,7 @@ hm_backup_site() {
   "databases": [${db_list}],
   "failed_databases": ${fail_db_json},
   "remote": "${_j_remote}",
+  "installer": "$(hm_json_escape_str "${installer_name}")",
   "created_at": "$(date -Iseconds)"
 }
 EOF

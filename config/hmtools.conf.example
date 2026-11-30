@@ -97,3 +97,10 @@ LOG_LEVEL="INFO"
 LOG_CAPTURE_OUTPUT=1
 # Limit linii outputu z hm_run (0 = bez limitu)
 LOG_RUN_MAX_LINES=400
+
+# --- Historia poleceń (history) ---
+# Ile ostatnich poleceń pokazuje samo „history” (history N nadpisuje)
+HISTORY_LIMIT=50
+# Ile linii trzymać w pliku (0 = bez przycinania)
+HISTORY_FILE_MAX=2000
+# HISTORY_FILE=/var/lib/hmtools/history

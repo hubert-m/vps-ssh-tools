@@ -38,6 +38,10 @@ hm_load_config() {
   LOG_LEVEL="${LOG_LEVEL:-INFO}"
   LOG_CAPTURE_OUTPUT="${LOG_CAPTURE_OUTPUT:-1}"
   LOG_RUN_MAX_LINES="${LOG_RUN_MAX_LINES:-400}"
+  # history — ile linii pokazuje samo „history”; plik trzyma do HISTORY_FILE_MAX
+  HISTORY_LIMIT="${HISTORY_LIMIT:-50}"
+  HISTORY_FILE_MAX="${HISTORY_FILE_MAX:-2000}"
+  HISTORY_FILE="${HISTORY_FILE:-/var/lib/hmtools/history}"
   # Powiadomienia (lib/notify.sh) — e-mail i/lub webhook; URL nie trafia do applog
   NOTIFY_EMAIL="${NOTIFY_EMAIL:-}"
   NOTIFY_WEBHOOK_URL="${NOTIFY_WEBHOOK_URL:-}"

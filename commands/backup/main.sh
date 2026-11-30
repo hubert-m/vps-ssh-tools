@@ -11,8 +11,9 @@ Użycie:
   backup target add …       Dodaj cel (sekrety tylko w rclone.conf 0600)
   backup full [--yes] [--targets a,b]
                             Pełna kopia → full/<stamp>/ (multi-cel: 1× backup + replikacja)
-  backup site <domena> [--target n|--targets a,b]
+  backup site <domena> [--make-installer] [--target n|--targets a,b]
                             Kopia strony → <domena>/<stamp>/
+                            --make-installer dodaje install.sh (kreator na innym serwerze)
   backup local <domena> [--keep N] [--yes]
                             Szybka kopia lokalna (/backup/hmtools/…) — ten sam format co Drive
   backup inc init|site|list|restore|forget
@@ -36,7 +37,7 @@ Struktura (root = RCLONE_REMOTE lub cel):
   <root>/<domena>/<stamp>/       — kopie poszczególnych stron
   <root>/db-dumps/               — jednorazowe mysql dump
 
-W kontekście strony samo 'backup' = kopia tej strony.
+W kontekście strony samo 'backup' = kopia tej strony (też z --make-installer).
 EOF
 
 _hm_cmd_help archive-site <<'EOF'
@@ -98,6 +99,8 @@ source "${_HM_BACKUP_DIR}/local.sh"
 source "${_HM_BACKUP_DIR}/inc.sh"
 # shellcheck source=verify.sh
 source "${_HM_BACKUP_DIR}/verify.sh"
+# shellcheck source=installer.sh
+source "${_HM_BACKUP_DIR}/installer.sh"
 
 cmd_archive_site() {
   hm_backup_archive_site "$@"
@@ -263,10 +266,15 @@ Pełny backup zakończony pomyślnie." \
     site)
       HM_BACKUP_ARGS_REST=()
       hm_backup_parse_target_args "$@"
-      set -- "${HM_BACKUP_ARGS_REST[@]}"
+      hm_backup_take_installer_flag ${HM_BACKUP_ARGS_REST[@]+"${HM_BACKUP_ARGS_REST[@]}"} || return 1
+      set -- ${HM_BACKUP_ARGS_REST[@]+"${HM_BACKUP_ARGS_REST[@]}"}
       local domain="${1:-${HM_SITE_DOMAIN}}"
+      if [[ $# -gt 1 ]]; then
+        hm_err "Użycie: backup site <domena> [--make-installer] [--target n|--targets a,b]"
+        return 1
+      fi
       if [[ -z "${domain}" ]]; then
-        hm_err "Użycie: backup site <domena> [--target n]  (lub wejdź w kontekst)"
+        hm_err "Użycie: backup site <domena> [--make-installer] [--target n]  (lub wejdź w kontekst)"
         return 1
       fi
       if [[ -z "${HM_SITE_DOMAIN}" || "${HM_SITE_DOMAIN}" != "${domain}" ]]; then
@@ -274,6 +282,9 @@ Pełny backup zakończony pomyślnie." \
       fi
       hm_load_config
       echo "Cele: ${HM_BACKUP_TARGETS_SELECTED:-$(hm_backup_default_target_name)}"
+      if [[ "${HM_BACKUP_MAKE_INSTALLER:-0}" == "1" ]]; then
+        hm_info "Do kopii zostanie dodany install.sh (pytania o katalog, konto SSH i bazy)."
+      fi
       hm_backup_run_on_targets site "${domain}"
       ;;
     archive)

@@ -302,6 +302,111 @@ hm_ssl_le_root() {
   printf '%s' "${HM_SSL_LE_ROOT:-/etc/letsencrypt}"
 }
 
+# acme.sh robi [ "$LOG_LEVEL" -ge N ] i [ "$DEBUG" -ge N ].
+# hmtools trzyma LOG_LEVEL=INFO, CyberPanel/Python wpuszcza DEBUG=False
+# (env albo /root/.acme.sh/account.conf) → „integer expression expected” i renew pada.
+hm_ssl_acme_sanitize_conf_file() {
+  local f="$1" tmp line val drop=0
+  [[ -n "${f}" && -f "${f}" && ! -L "${f}" ]] || return 0
+  tmp="$(mktemp "${TMP_DIR:-/tmp}/hmtools-acme-conf.XXXXXX")"
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    case "${line}" in
+      LOG_LEVEL=*|DEBUG=*|SYS_LOG=*|export\ LOG_LEVEL=*|export\ DEBUG=*|export\ SYS_LOG=*)
+        val="${line#*=}"
+        val="${val//[\"\'[:space:]]/}"
+        if [[ ! "${val}" =~ ^[0-9]+$ ]]; then
+          hm_warn "acme.sh: usuwam nienumeryczne ${line%%=*} z ${f} (${val:-puste})."
+          drop=1
+          continue
+        fi
+        ;;
+    esac
+    printf '%s\n' "${line}" >> "${tmp}"
+  done < "${f}"
+  if [[ "${drop}" -eq 1 ]]; then
+    cat "${tmp}" > "${f}"
+  fi
+  rm -f "${tmp}"
+}
+
+# acme.sh porównuje LOG_LEVEL/DEBUG/SYS_LOG liczbowo.
+# Tekst z hmtools (INFO) i CyberPanel (False) zamieniamy na liczby w środowisku dziecka.
+# LOG_LEVEL tekstowe → 3, żeby na terminalu zostało więcej logu (błędy i ostrzeżenia), nie mniej.
+# Wartości hmtools w tej powłoce zostają.
+hm_ssl_acme_env_prefix() {
+  HM_SSL_ENV_PREFIX=()
+  local d
+  if [[ -n "${LOG_LEVEL:-}" && ! "${LOG_LEVEL}" =~ ^[0-9]+$ ]]; then
+    HM_SSL_ENV_PREFIX+=(LOG_LEVEL=3)
+  fi
+  if [[ -n "${DEBUG:-}" && ! "${DEBUG}" =~ ^[0-9]+$ ]]; then
+    d="$(printf '%s' "${DEBUG}" | tr '[:upper:]' '[:lower:]')"
+    case "${d}" in
+      true|yes|on) HM_SSL_ENV_PREFIX+=(DEBUG=2) ;;
+      *) HM_SSL_ENV_PREFIX+=(DEBUG=0) ;;
+    esac
+  fi
+  if [[ -n "${SYS_LOG:-}" && ! "${SYS_LOG}" =~ ^[0-9]+$ ]]; then
+    HM_SSL_ENV_PREFIX+=(SYS_LOG=0)
+  fi
+}
+
+# stdout/stderr dziecka idą na terminal (do potoku tylko stdout). Nie używać hm_run.
+hm_ssl_exec() {
+  hm_ssl_acme_env_prefix
+  if [[ "${#HM_SSL_ENV_PREFIX[@]}" -gt 0 ]]; then
+    env "${HM_SSL_ENV_PREFIX[@]}" "$@"
+  else
+    "$@"
+  fi
+}
+
+hm_ssl_run() {
+  hm_ssl_acme_env_prefix
+  if [[ "${#HM_SSL_ENV_PREFIX[@]}" -gt 0 ]]; then
+    hm_run env "${HM_SSL_ENV_PREFIX[@]}" "$@"
+  else
+    hm_run "$@"
+  fi
+}
+
+# CyberPanel: open(fullchain, 'r') w UTF-8. Bajt spoza ASCII (np. 0xe4) przerywa
+# odczyt daty, zanim OpenSSL zobaczy PEM. Przepisujemy certyfikaty na czysty PEM.
+hm_ssl_rewrite_pem_utf8() {
+  local f="$1" tmp
+  [[ -f "${f}" ]] || return 0
+  if iconv -f UTF-8 -t UTF-8 < "${f}" >/dev/null 2>&1; then
+    return 0
+  fi
+  tmp="$(mktemp "${TMP_DIR:-/tmp}/hmtools-pem.XXXXXX")"
+  local err
+  err="$(mktemp "${TMP_DIR:-/tmp}/hmtools-pem.XXXXXX.err")"
+  if openssl crl2pkcs7 -nocrl -certfile "${f}" 2>"${err}" \
+      | openssl pkcs7 -print_certs > "${tmp}" 2>>"${err}" \
+      && [[ -s "${tmp}" ]]; then
+    cat "${tmp}" > "${f}"
+    hm_warn "Przepisano ${f} na czysty PEM (znak spoza UTF-8 psuł odczyt daty w CyberPanel)."
+  else
+    hm_warn "${f} nie jest poprawnym UTF-8 PEM — CyberPanel może pominąć sprawdzenie daty."
+    if [[ -s "${err}" ]]; then
+      cat "${err}" >&2
+    fi
+  fi
+  rm -f "${tmp}" "${err}"
+}
+
+hm_ssl_acme_prepare() {
+  local domain="${1:-}" le
+  hm_ssl_acme_sanitize_conf_file "${HM_SSL_ACME_HOME:-/root/.acme.sh}/account.conf"
+  if [[ -n "${domain}" ]]; then
+    hm_ssl_acme_sanitize_conf_file "${HM_SSL_ACME_HOME:-/root/.acme.sh}/${domain}/${domain}.conf"
+    hm_ssl_acme_sanitize_conf_file "${HM_SSL_ACME_HOME:-/root/.acme.sh}/${domain}_ecc/${domain}.conf"
+    le="$(hm_ssl_le_root)"
+    hm_ssl_rewrite_pem_utf8 "${le}/live/${domain}/fullchain.pem"
+    hm_ssl_rewrite_pem_utf8 "${le}/live/${domain}/cert.pem"
+  fi
+}
+
 # Przed issueSSL / acme: usuń ścieżki LE, gdy obecny cert jest self-signed.
 hm_ssl_purge_le_dirs() {
   local domain="${1:-}" le_root="" p
@@ -369,16 +474,19 @@ hm_ssl_issue_via_cyberpanel() {
   case "${mode}" in
     domain)
       hm_ssl_clear_self_signed_before_issue "${domain}" || return 1
+      hm_ssl_acme_prepare "${domain}"
       hm_info "CyberPanel: issueSSL --domainName ${domain}"
-      hm_run cyberpanel issueSSL --domainName "${domain}"
+      hm_ssl_run cyberpanel issueSSL --domainName "${domain}"
       ;;
     hostname)
+      hm_ssl_acme_prepare "${domain}"
       hm_info "CyberPanel: hostNameSSL --domainName ${domain}"
-      hm_run cyberpanel hostNameSSL --domainName "${domain}"
+      hm_ssl_run cyberpanel hostNameSSL --domainName "${domain}"
       ;;
     mail)
+      hm_ssl_acme_prepare "${domain}"
       hm_info "CyberPanel: mailServerSSL --domainName ${domain}"
-      hm_run cyberpanel mailServerSSL --domainName "${domain}"
+      hm_ssl_run cyberpanel mailServerSSL --domainName "${domain}"
       ;;
     selfsigned|self-signed|self)
       hm_err "Self-signed jest wyłączone. Użyj: ssl issue ${domain}"
@@ -402,7 +510,9 @@ hm_ssl_issue_via_acme_webroot() {
   acme="$(hm_ssl_find_acme)" || return 1
   [[ -n "${webroot}" && -d "${webroot}" ]] || return 1
   mkdir -p "/etc/letsencrypt/live/${domain}" 2>/dev/null || true
-  "${acme}" --set-default-ca --server letsencrypt >/dev/null 2>&1 || true
+  hm_ssl_acme_prepare "${domain}"
+  hm_ssl_run "${acme}" --set-default-ca --server letsencrypt \
+    || hm_warn "acme.sh --set-default-ca nieudane — szczegóły powyżej, idę dalej."
   local -a args=(--issue --force -w "${webroot}"
     --cert-file "/etc/letsencrypt/live/${domain}/cert.pem"
     --key-file "/etc/letsencrypt/live/${domain}/privkey.pem"
@@ -411,14 +521,14 @@ hm_ssl_issue_via_acme_webroot() {
     args+=(-d "${n}")
   done
   set +e
-  hm_run "${acme}" "${args[@]}"
+  hm_ssl_run "${acme}" "${args[@]}"
   rc=$?
   set -e
   # jeśli www/alias padł — retry tylko apex
   if [[ "${rc}" -ne 0 && "${#names[@]}" -gt 1 ]]; then
     hm_warn "acme.sh z aliasami nieudane — retry tylko ${domain}."
     set +e
-    hm_run "${acme}" --issue --force -d "${domain}" -w "${webroot}" \
+    hm_ssl_run "${acme}" --issue --force -d "${domain}" -w "${webroot}" \
       --cert-file "/etc/letsencrypt/live/${domain}/cert.pem" \
       --key-file "/etc/letsencrypt/live/${domain}/privkey.pem" \
       --fullchain-file "/etc/letsencrypt/live/${domain}/fullchain.pem"
@@ -457,9 +567,11 @@ hm_ssl_issue_via_acme_dns() {
       ;;
   esac
   mkdir -p "/etc/letsencrypt/live/${domain}" 2>/dev/null || true
-  "${acme}" --set-default-ca --server letsencrypt >/dev/null 2>&1 || true
+  hm_ssl_acme_prepare "${domain}"
+  hm_ssl_exec "${acme}" --set-default-ca --server letsencrypt \
+    || hm_warn "acme.sh --set-default-ca nieudane — szczegóły powyżej, idę dalej."
   set +e
-  hm_run "${acme}" --issue --force --dns "${dns_hook}" \
+  hm_ssl_run "${acme}" --issue --force --dns "${dns_hook}" \
     -d "${domain}" -d "${wild}" \
     --cert-file "/etc/letsencrypt/live/${domain}/cert.pem" \
     --key-file "/etc/letsencrypt/live/${domain}/privkey.pem" \

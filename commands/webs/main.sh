@@ -6,6 +6,7 @@ _hm_cmd_help webs <<'EOF'
 Użycie:
   webs [--quick|-q] [--suspended] [--json]   Lista usług webowych
   webs delete <n|domena> […]        Całkowite usunięcie serwisu (aliasy: remove/destroy/rm)
+  webs purge-panel <n|domena>       Sam wpis CyberPanel (gdy delete nie ma katalogu strony)
   webs archive <n|domena>           Archiwum na Drive → weryfikacja → usunięcie z VPS
 
 Opcje listy:
@@ -28,6 +29,11 @@ cmd_webs() {
     delete|remove|destroy|rm)
       shift || true
       hm_site_delete "$@"
+      return $?
+      ;;
+    purge-panel|drop-panel|forget-panel)
+      shift || true
+      hm_cyberpanel_purge_website "$@"
       return $?
       ;;
     archive)

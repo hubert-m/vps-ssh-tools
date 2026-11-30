@@ -64,8 +64,8 @@ hm_site_try_dispatch() {
       if [[ "${1:-}" == "archive" ]]; then
         _hm_site_hit hm_backup_archive_site "${HM_SITE_DOMAIN}"
         return $?
-      elif [[ -z "${1:-}" ]]; then
-        _hm_site_hit cmd_site_backup
+      elif [[ -z "${1:-}" || "${1}" == -* ]]; then
+        _hm_site_hit cmd_site_backup "$@"
         return $?
       fi
       # inne podkomendy backup → globalny cmd_backup

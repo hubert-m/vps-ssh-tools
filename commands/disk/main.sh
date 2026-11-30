@@ -8,16 +8,19 @@ Użycie:
   disk --drive                 tylko zużycie dysku (df -hT)
   disk --inodes                tylko inody (df -i)
   disk --home                  tylko top katalogi w /home
-  disk --heavy [--count N] [--deep N]
+  disk --heavy [--count N] [--deep N] [-p ŚCIEŻKA]
                                najcięższe pliki/katalogi od / (rekurencja)
+                               -p  zacznij od tego katalogu zamiast od /
 
   Domyślnie przy --heavy: --count 3, --deep 5
 
   --count N  ile najcięższych pozycji na poziomie
   --deep N   ile poziomów zejścia w najcięższe katalogi
+  -p ŚCIEŻKA katalog startowy (wymaga --heavy)
 
   W kontekście [domena]>: domyślny raport i --home/--heavy dotyczą tylko
   katalogu tego serwisu (HM_SITE_ROOT), nie całego / ani /home.
+  -p przy --heavy zastępuje ten katalog podaną ścieżką.
   Jawne --drive / --inodes nadal pokazują system plików.
 EOF
 
@@ -160,8 +163,22 @@ hm_disk_heavy_walk() {
 }
 
 hm_disk_section_heavy() {
-  local count="${1:-3}" deep="${2:-5}" root="/" label="/"
-  if [[ -n "${HM_SITE_DOMAIN:-}" ]]; then
+  local count="${1:-3}" deep="${2:-5}" start="${3:-}" root="/" label="/"
+  if [[ -n "${start}" ]]; then
+    [[ -d "${start}" ]] || {
+      hm_err "Brak katalogu: ${start}"
+      return 1
+    }
+    root="$(realpath -m "${start}" 2>/dev/null || echo "${start}")"
+    root="${root%/}"
+    [[ -n "${root}" ]] || root="/"
+    label="${root}"
+    echo "${C_BOLD}Najcięższe w ${label}${C_RESET}  (top ${count}, głębokość ${deep})"
+    hm_status_line "Skanowanie najcięższych ścieżek od ${label}..."
+    hm_disk_heavy_walk "${root}" "${count}" "${deep}" 1
+    hm_status_clear
+    [[ "${root}" == "/" ]] || return 0
+  elif [[ -n "${HM_SITE_DOMAIN:-}" ]]; then
     root="$(hm_disk_site_root)" || {
       hm_err "Brak katalogu serwisu (${HM_SITE_DOMAIN}) — --heavy w kontekście wymaga HOME serwisu."
       return 1
@@ -172,11 +189,12 @@ hm_disk_section_heavy() {
     hm_disk_heavy_walk "${root}" "${count}" "${deep}" 1
     hm_status_clear
     return 0
+  else
+    echo "${C_BOLD}Najcięższe w /${C_RESET}  (top ${count}, głębokość ${deep})"
+    hm_status_line "Skanowanie najcięższych ścieżek od / (może chwilę potrwać)..."
+    hm_disk_heavy_walk "/" "${count}" "${deep}" 1
+    hm_status_clear
   fi
-  echo "${C_BOLD}Najcięższe w /${C_RESET}  (top ${count}, głębokość ${deep})"
-  hm_status_line "Skanowanie najcięższych ścieżek od / (może chwilę potrwać)..."
-  hm_disk_heavy_walk "/" "${count}" "${deep}" 1
-  hm_status_clear
   if [[ -d /var/lib/docker ]]; then
     local dsz
     dsz="$(du -sb /var/lib/docker 2>/dev/null | awk '{print $1}')"
@@ -189,7 +207,7 @@ hm_disk_section_heavy() {
 
 cmd_disk() {
   local do_drive=0 do_inodes=0 do_home=0 do_heavy=0 do_json=0
-  local heavy_count="" heavy_deep=""
+  local heavy_count="" heavy_deep="" heavy_path=""
   local any_section=0
   local arg
 
@@ -254,6 +272,23 @@ cmd_disk() {
         }
         shift
         ;;
+      -p|--path)
+        shift
+        [[ -n "${1:-}" && "${1}" != -* ]] || {
+          hm_err "Użycie: disk --heavy -p <ścieżka>"
+          return 1
+        }
+        heavy_path="${1}"
+        shift
+        ;;
+      -p=*|--path=*)
+        heavy_path="${arg#*=}"
+        [[ -n "${heavy_path}" ]] || {
+          hm_err "Użycie: disk --heavy -p <ścieżka>"
+          return 1
+        }
+        shift
+        ;;
       help|-h|--help)
         hm_help_topic disk
         return 0
@@ -274,8 +309,8 @@ cmd_disk() {
     return $?
   fi
 
-  if [[ -n "${heavy_count}" || -n "${heavy_deep}" ]] && [[ "${do_heavy}" -ne 1 ]]; then
-    hm_err "--count / --deep wymagają flagi --heavy."
+  if [[ -n "${heavy_count}" || -n "${heavy_deep}" || -n "${heavy_path}" ]] && [[ "${do_heavy}" -ne 1 ]]; then
+    hm_err "--count / --deep / -p wymagają flagi --heavy."
     return 1
   fi
 
@@ -307,7 +342,7 @@ cmd_disk() {
   fi
   if [[ "${do_heavy}" -eq 1 ]]; then
     [[ "${need_sep}" -eq 1 ]] && echo
-    hm_disk_section_heavy "${heavy_count:-3}" "${heavy_deep:-5}"
+    hm_disk_section_heavy "${heavy_count:-3}" "${heavy_deep:-5}" "${heavy_path}" || return 1
   fi
 
   # Podsumowanie % przy sekcji df

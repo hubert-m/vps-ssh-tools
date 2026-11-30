@@ -108,6 +108,37 @@ else
 fi
 unset HM_SITE_DOMAIN HM_SITE_ROOT
 
+# -p: start od podanego katalogu, nie od / i nie od HOME serwisu
+export HM_SITE_DOMAIN=shop.example
+export HM_SITE_ROOT="${SITE}"
+pout="$(cmd_disk --heavy -p "${SITE}/public_html" --count 2 --deep 1 2>&1 || true)"
+if printf '%s' "${pout}" | grep -q "${SITE}/public_html" && printf '%s' "${pout}" | grep -q 'big.bin'; then
+  echo "OK   heavy -p start"
+else
+  echo "FAIL heavy -p: ${pout}"
+  fail=1
+fi
+if printf '%s' "${pout}" | grep -q '/logs'; then
+  echo "FAIL heavy -p wyszedł poza public_html (logs)"
+  fail=1
+else
+  echo "OK   heavy -p bez logs"
+fi
+unset HM_SITE_DOMAIN HM_SITE_ROOT
+
+if cmd_disk -p "${SITE}/public_html" >/dev/null 2>&1; then
+  echo "FAIL -p bez --heavy przeszło"
+  fail=1
+else
+  echo "OK   -p wymaga --heavy"
+fi
+if cmd_disk --heavy -p "${TMP}/no-such-dir" >/dev/null 2>&1; then
+  echo "FAIL -p nieistniejący katalog przeszedł"
+  fail=1
+else
+  echo "OK   -p brak katalogu"
+fi
+
 rm -rf "${TMP}"
 
 if [[ "${fail}" -ne 0 ]]; then

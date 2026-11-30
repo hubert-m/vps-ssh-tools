@@ -397,7 +397,7 @@ hm_tab_complete() {
         done
         ;;
       disk|df)
-        for m in --drive --inodes --home --heavy --count --deep help; do
+        for m in --drive --inodes --home --heavy --count --deep -p help; do
           [[ "${m}" == "${partial}"* ]] && matches+=("${m}")
         done
         ;;
