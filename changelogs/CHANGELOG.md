@@ -16,6 +16,8 @@ curl -fsSL https://raw.githubusercontent.com/hubert-m/vps-ssh-tools/develop/inst
 
 ## [Unreleased] / [vX.Y.Z]
 
+## [v1.0.0]
+
 - Feat: disk w kontekście [domena]> — raport i `--heavy` tylko w HOME serwisu (nie cały `/` / `/home`)
 - Fix: test-memory — `HM_MEM_VIRT=none` (hermetycznie; bez `systemd-detect-virt` w kontenerze)
 - Fix: test-site-wizard-secrets — `lib-test-site.sh` + mocki Node (index/nvm); `site-new-rc` PASS
@@ -107,6 +109,8 @@ curl -fsSL https://raw.githubusercontent.com/hubert-m/vps-ssh-tools/develop/inst
 - Fix: clone — `hm_clone_target_vhost_ok` przez `hm_site_web_conf_path` (nginx/apache + sites-enabled), nie tylko OLS `hm_vhost_conf_path`; test-clone-staging
 - Fix: users — fallback regex w `hm_users_filter_valid_keys` jak access (pełne typy ssh-ed25519/…, nie `ssh-[[:space:]]+`); test-users-sudo
 - Fix: cron monitor add — max 7 cyfr w `--every`/`--grace`; limity 30d/7d; bez overflow/ujemnych sekund; test-cron-monitor
+
+## [v0.1.15]
 
 - Fix: chrome clean — `SingletonLock` przez `-L` (wiszący symlink); test lock bez cmdline
 - Fix: site new W09 — walidacja `--image`/`--container-port`/`--out`; compose bez privileged/network_mode; build przez `runuser`
@@ -635,7 +639,8 @@ HMTOOLS_VERSION=v0.1.0 curl -fsSL https://raw.githubusercontent.com/hubert-m/vps
 
 ---
 
-[Unreleased]: https://github.com/hubert-m/vps-ssh-tools/compare/v0.1.15...HEAD
+[Unreleased]: https://github.com/hubert-m/vps-ssh-tools/compare/v1.0.0...HEAD
+[v1.0.0]: https://github.com/hubert-m/vps-ssh-tools/compare/v0.1.15...v1.0.0
 [v0.1.15]: https://github.com/hubert-m/vps-ssh-tools/compare/v0.1.14...v0.1.15
 [v0.1.2]: https://github.com/hubert-m/vps-ssh-tools/releases/tag/v0.1.2
 [v0.1.1]: https://github.com/hubert-m/vps-ssh-tools/releases/tag/v0.1.1
