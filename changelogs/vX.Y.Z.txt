@@ -1,10 +1,2 @@
 # hmtools vX.Y.Z
 
-- Fix: backup restore/clone ownership — HOME OLS `user:user` (+ `o+x` gdy 750); `public_html` zostaje `user:nobody` (worker lshttpd, inaczej restrained OLS → HTTP 404); www-data/nginx bez zmian; test-os-web-group
-- Fix: webs delete / archive — błąd SQL przy kasowaniu wpisu CyberPanel na terminalu; usuwanie idzie dalej
-- Fix: ssl renew/issue — acme.sh bez tekstowego `LOG_LEVEL=INFO`/`DEBUG=False` (env + account.conf); fullchain spoza UTF-8 przepisany na PEM przed issueSSL; test-ssl-issue
-- Feat: backup site / backup w kontekście — flaga `--make-installer` dodaje `install.sh` (katalog, konto SSH, bazy; propozycje z kopii); test-backup-installer
-- Feat: webs purge-panel — kasuje sam wpis CyberPanel (websiteFunctions_websites) bez katalogu strony; błąd SQL na terminalu, kolejne DELETE idą dalej; test-delete-purge-panel
-- Feat: disk --heavy -p ŚCIEŻKA — skan od podanego katalogu zamiast od /; test-disk-heavy
-- Feat: history — ostatnie polecenia hmtools (domyślnie 50, history N, -c, -d); test-history
-- Fix: ssl renew/issue — błędy acme.sh/openssl na terminalu (bez /dev/null); tekstowy LOG_LEVEL idzie do acme jako 3 (więcej logu), nie jest uciszany

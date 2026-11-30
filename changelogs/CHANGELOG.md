@@ -16,6 +16,8 @@ curl -fsSL https://raw.githubusercontent.com/hubert-m/vps-ssh-tools/develop/inst
 
 ## [Unreleased] / [vX.Y.Z]
 
+## [v1.0.1]
+
 - Fix: backup restore/clone ownership — HOME OLS `user:user` (+ `o+x` gdy 750); `public_html` zostaje `user:nobody` (worker lshttpd, inaczej restrained OLS → HTTP 404); www-data/nginx bez zmian; test-os-web-group
 - Fix: webs delete / archive — błąd SQL przy kasowaniu wpisu CyberPanel na terminalu; usuwanie idzie dalej
 - Fix: ssl renew/issue — acme.sh bez tekstowego `LOG_LEVEL=INFO`/`DEBUG=False` (env + account.conf); fullchain spoza UTF-8 przepisany na PEM przed issueSSL; test-ssl-issue
@@ -648,7 +650,8 @@ HMTOOLS_VERSION=v0.1.0 curl -fsSL https://raw.githubusercontent.com/hubert-m/vps
 
 ---
 
-[Unreleased]: https://github.com/hubert-m/vps-ssh-tools/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/hubert-m/vps-ssh-tools/compare/v1.0.1...HEAD
+[v1.0.1]: https://github.com/hubert-m/vps-ssh-tools/compare/v1.0.0...v1.0.1
 [v1.0.0]: https://github.com/hubert-m/vps-ssh-tools/compare/v0.1.15...v1.0.0
 [v0.1.15]: https://github.com/hubert-m/vps-ssh-tools/compare/v0.1.14...v0.1.15
 [v0.1.2]: https://github.com/hubert-m/vps-ssh-tools/releases/tag/v0.1.2
